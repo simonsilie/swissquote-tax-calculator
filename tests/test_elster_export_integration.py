@@ -1,9 +1,37 @@
 from pathlib import Path
 
 import polars as pl
+import pytest
 from taxes.elster_export import export_elster_mapping
 from taxes.withholding_tax import WithholdingTaxSummary
 from tests.fakes import write_fake_pdf
+
+
+@pytest.mark.parametrize("error", [RuntimeError("renderer failed"), OSError("disk full")])
+def test_pdf_failure_propagates_to_export_caller(tmp_path: Path, error: Exception) -> None:
+    # Arrange
+    def failing_renderer(html_content: str, pdf_path: Path) -> None:
+        raise error
+
+    # Act
+    with pytest.raises(type(error)) as caught:
+        export_elster_mapping(
+            output_dir=tmp_path,
+            tax_year=2025,
+            total_domestic_share_dividends=0.0,
+            total_foreign_share_dividends=0.0,
+            total_interest=0.0,
+            total_fund_dividends=0.0,
+            withholding_tax_summary=WithholdingTaxSummary(),
+            stock_gains=0.0,
+            stock_losses=0.0,
+            fund_dividends=pl.DataFrame(schema={"Formular": pl.String, "Fundart": pl.String}),
+            round_amount=False,
+            pdf_renderer=failing_renderer,
+        )
+
+    # Assert
+    assert caught.value is error
 
 
 def test_zeile_19_includes_stock_gains(tmp_path: Path) -> None:

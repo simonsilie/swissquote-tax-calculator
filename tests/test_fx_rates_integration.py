@@ -2,6 +2,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from taxes.fx_rates import DailyFXRateFetcher, JsonFXRateCache
 from tests.fakes import FakeJsonAPI
 
@@ -27,7 +29,7 @@ def test_daily_rates_survive_a_new_fetcher(tmp_path: Path) -> None:
 def test_fallback_is_not_written_to_disk(tmp_path: Path) -> None:
     # Arrange
     cache_file = tmp_path / "fx_rates.json"
-    fetcher = DailyFXRateFetcher(cache_file=cache_file, fetch_json=FakeJsonAPI(None), offline=False)
+    fetcher = DailyFXRateFetcher(cache_file=cache_file, fetch_json=FakeJsonAPI(), offline=True)
 
     # Act
     rate = fetcher.get_rate(date(2025, 6, 2), "USD")
@@ -37,17 +39,67 @@ def test_fallback_is_not_written_to_disk(tmp_path: Path) -> None:
     assert not cache_file.exists()
 
 
-def test_corrupt_cache_starts_empty(tmp_path: Path) -> None:
+def test_corrupt_cache_raises(tmp_path: Path) -> None:
     # Arrange
     cache_file = tmp_path / "fx_rates.json"
     cache_file.write_text("{truncated", encoding="utf-8")
     cache = JsonFXRateCache(cache_file)
+
+    # Act / Assert
+    with pytest.raises(json.JSONDecodeError):
+        cache.load()
+
+
+def test_missing_cache_starts_empty(tmp_path: Path) -> None:
+    # Arrange
+    cache = JsonFXRateCache(tmp_path / "missing.json")
 
     # Act
     rates = cache.load()
 
     # Assert
     assert rates == {}
+
+
+@pytest.mark.parametrize("content", ["[]", '{"2025-01-15": []}', '{"2025-01-15": {"USD": 0}}'])
+def test_invalid_cache_contents_raise(tmp_path: Path, content: str) -> None:
+    # Arrange
+    cache_file = tmp_path / "fx_rates.json"
+    cache_file.write_text(content, encoding="utf-8")
+    cache = JsonFXRateCache(cache_file)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="Invalid FX rate"):
+        cache.load()
+
+
+def test_cache_read_error_propagates(tmp_path: Path) -> None:
+    # Arrange
+    cache = JsonFXRateCache(tmp_path)
+
+    # Act / Assert
+    with pytest.raises(IsADirectoryError):
+        cache.load()
+
+
+def test_cache_write_error_propagates(tmp_path: Path) -> None:
+    # Arrange
+    parent = tmp_path / "file"
+    parent.write_text("not a directory", encoding="utf-8")
+    cache = JsonFXRateCache(parent / "fx_rates.json")
+
+    # Act / Assert
+    with pytest.raises(FileExistsError):
+        cache.save({"2025-01-15": {"USD": 1.05}})
+
+
+def test_invalid_offline_setting_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setenv("SWISSQUOTE_TAX_OFFLINE", "tru")
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="Invalid SWISSQUOTE_TAX_OFFLINE"):
+        DailyFXRateFetcher(cache_file=tmp_path / "fx_rates.json", fetch_json=FakeJsonAPI())
 
 
 def test_clear_cache_removes_only_the_given_file(tmp_path: Path) -> None:

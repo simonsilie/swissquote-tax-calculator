@@ -122,7 +122,7 @@ def parse_args() -> Namespace:
     parser.add_argument(
         "--export-dir",
         type=Path,
-        default=Path("."),
+        default=Path(),
         help="Ausgabeverzeichnis fuer die ELSTER-Mapping-Datei (Standard: aktuelles Verzeichnis)",
     )
     parser.add_argument(

@@ -269,17 +269,13 @@ def _render_pdf(html_content: str, pdf_path: Path) -> None:
     weasyprint.HTML(string=html_content).write_pdf(pdf_path)
 
 
-def _generate_pdf(md_path: Path, pdf_renderer: Callable[[str, Path], None] | None = None) -> Path | None:
+def _generate_pdf(md_path: Path, pdf_renderer: Callable[[str, Path], None] | None = None) -> Path:
     html_content = _md_to_html(md_path.read_text(encoding="utf-8"))
     pdf_path = md_path.with_suffix(".pdf")
-    try:
-        renderer = pdf_renderer if pdf_renderer is not None else _render_pdf
-        renderer(html_content, pdf_path)
-        logger.info(f"ELSTER mapping PDF exported to {pdf_path}")
-        return pdf_path
-    except Exception as exc:
-        logger.warning(f"PDF generation failed: {exc}")
-        return None
+    renderer = pdf_renderer if pdf_renderer is not None else _render_pdf
+    renderer(html_content, pdf_path)
+    logger.info(f"ELSTER mapping PDF exported to {pdf_path}")
+    return pdf_path
 
 
 def _md_to_html(markdown_text: str) -> str:
@@ -325,7 +321,7 @@ def export_elster_mapping(
     *,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
-    """Generate an ELSTER form mapping guide as Markdown and optionally PDF.
+    """Generate an ELSTER form mapping guide as Markdown and PDF.
 
     The output file ``tax_summary_elster.md`` maps each computed amount to its
     exact form and row number in Anlage KAP, Anlage KAP-INV, and Swiss eF85 refund.
