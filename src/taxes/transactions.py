@@ -1,14 +1,39 @@
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import polars as pl
 from loguru import logger
 
+from taxes import columns
 from taxes.fx_rates import FALLBACK_FX_RATES
 
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
 # CSV line numbering: line 1 is the header, data rows start at line 2.
 _ROW_NUMBER_OFFSET = 2
+
+
+@dataclass(frozen=True)
+class CsvColumns:
+    """CSV header of each input column; defaults match the Swissquote export."""
+
+    date: str = columns.DATE
+    name: str = columns.NAME
+    transaction_type: str = columns.TRANSACTION_TYPE
+    currency: str = columns.CURRENCY
+    net_amount: str = columns.NET_AMOUNT
+    withholding_tax: str = columns.WITHHOLDING_TAX
+    isin: str = columns.ISIN
+    quantity: str = columns.QUANTITY
+
+    def renames(self) -> dict[str, str]:
+        """Map each customized CSV header to its internal column name."""
+        internal = CsvColumns()
+        return {
+            getattr(self, field.name): getattr(internal, field.name)
+            for field in fields(self)
+            if getattr(self, field.name) != getattr(internal, field.name)
+        }
 
 
 def _row_numbers(dataframe: pl.DataFrame, mask: pl.Series, limit: int = _ROW_NUMBER_LIMIT) -> list[int]:
@@ -35,18 +60,20 @@ def load_csv(
     path: Path,
     encoding: str,
     separator: str,
-    date_col: str,
-    amount_col: str,
-    withholding_tax_col: str,
+    csv_columns: CsvColumns,
 ) -> pl.DataFrame:
-    """Load a Swissquote CSV and strictly validate its date and amount columns."""
+    """Load and validate a Swissquote CSV and rename its columns to the internal names.
+
+    Validation runs on the CSV headers so that error messages name the
+    columns the user knows.
+    """
     try:
         dataframe = pl.read_csv(
             path,
             encoding=encoding,
             separator=separator,
             try_parse_dates=True,
-            schema_overrides={date_col: pl.String},
+            schema_overrides={csv_columns.date: pl.String},
         )
     except FileNotFoundError as error:
         raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
@@ -54,14 +81,29 @@ def load_csv(
         logger.error(f"Failed to read CSV '{path}': {error}")
         raise ValueError(f"Fehler beim Einlesen der CSV: {error}") from error
 
-    if date_col not in dataframe.columns:
-        raise ValueError(f"Fehler: Spalte '{date_col}' nicht gefunden")
+    if csv_columns.date not in dataframe.columns:
+        raise ValueError(f"Fehler: Spalte '{csv_columns.date}' nicht gefunden")
 
-    dataframe = _validate_and_parse_dates(dataframe, date_col)
-    dataframe = _parse_numeric_column(dataframe, amount_col)
-    dataframe = _parse_numeric_column(dataframe, withholding_tax_col)
+    required = [csv_columns.transaction_type, csv_columns.currency, csv_columns.net_amount]
+    missing = [column for column in required if column not in dataframe.columns]
+    if missing:
+        raise ValueError(f"Fehler: Fehlende Spalten in CSV: {missing}")
 
-    return dataframe
+    dataframe = _validate_and_parse_dates(dataframe, csv_columns.date)
+    dataframe = _parse_numeric_column(dataframe, csv_columns.net_amount)
+    dataframe = _parse_numeric_column(dataframe, csv_columns.withholding_tax)
+    validate_data(dataframe, csv_columns.net_amount, csv_columns.currency, csv_columns.transaction_type)
+
+    return _rename_to_internal_columns(dataframe, csv_columns)
+
+
+def _rename_to_internal_columns(dataframe: pl.DataFrame, csv_columns: CsvColumns) -> pl.DataFrame:
+    renames = {source: target for source, target in csv_columns.renames().items() if source in dataframe.columns}
+    # A CSV column that already carries an internal name but was not chosen for
+    # that role (e.g. Swissquote's "Kosten" next to a custom tax column) would
+    # collide with the rename; the calculation never reads it.
+    displaced = [target for target in renames.values() if target in dataframe.columns and target not in renames]
+    return dataframe.drop(displaced).rename(renames)
 
 
 def _validate_and_parse_dates(dataframe: pl.DataFrame, date_col: str) -> pl.DataFrame:
@@ -127,9 +169,9 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str) -> pl.DataFrame:
     return candidate
 
 
-def detect_tax_year(dataframe: pl.DataFrame, date_col: str, requested_year: int | None = None) -> int:
+def detect_tax_year(dataframe: pl.DataFrame, requested_year: int | None = None) -> int:
     """Detect the tax year, or select one explicitly for a historical CSV."""
-    years = dataframe[date_col].dt.year().drop_nulls().unique()
+    years = dataframe[columns.DATE].dt.year().drop_nulls().unique()
     if len(years) == 0:
         raise ValueError("Fehler: Keine gültigen Daten in Datumsspalte")
     years_list = sorted(years.to_list())

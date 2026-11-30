@@ -100,7 +100,6 @@ Die Transaktionsdetails sind in einem aufklappbaren Bereich mit Tabs für Divide
 | `--sale-types` | `Verkauf` | Transaktionstypen für Wertpapierverkäufe |
 | `--tax-year` | Auto | Steuerjahr bei einer CSV mit Käufen aus Vorjahren |
 | `--col-withholding-tax` | `Kosten` | Spalte mit einbehaltener Quellensteuer im Swissquote-Standardexport |
-| `--col-withholding-tax-eur` | `Quellensteuer_EUR` | EUR-Spalte für Quellensteuer (Output) |
 | `--withholding-tax-rules` | `withholding-tax-rules.toml`, falls vorhanden | TOML-Datei mit ISIN-/Präfixregeln für Quellensteuer |
 | `--round` | nein | Auf ganze Euro runden |
 | `--no-details` | nein | Details nicht ausgeben |

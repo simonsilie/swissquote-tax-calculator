@@ -12,4 +12,4 @@ def test_detect_tax_year_raises_for_multiple_years_without_a_selection() -> None
 
     # Act / Assert
     with pytest.raises(ValueError, match="mehreren Jahren gefunden: 2024, 2025"):
-        detect_tax_year(dataframe, "Datum")
+        detect_tax_year(dataframe)
