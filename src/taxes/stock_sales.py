@@ -3,6 +3,8 @@ from decimal import Decimal, ROUND_HALF_UP
 
 import polars as pl
 
+from taxes import columns
+
 
 # Precision for share quantities (8 decimal places = 0.00000001 shares)
 QUANTITY_PRECISION = Decimal("0.00000001")
@@ -31,11 +33,6 @@ def calculate_realized_stock_results(
     dataframe: pl.DataFrame,
     purchase_types: list[str],
     sale_types: list[str],
-    date_col: str,
-    type_col: str,
-    isin_col: str,
-    quantity_col: str,
-    eur_col: str,
 ) -> pl.DataFrame:
     """Calculate realized stock gains and losses using FIFO cost-basis matching.
 
@@ -46,38 +43,38 @@ def calculate_realized_stock_results(
             the FIFO lot inventory is insufficient for a sale.
     """
     result_schema = {
-        date_col: pl.Datetime,
-        isin_col: pl.String,
-        quantity_col: pl.Float64,
-        "Verkaufserloes_EUR": pl.Float64,
-        "Anschaffungskosten_EUR": pl.Float64,
-        "Gewinn_Verlust_EUR": pl.Float64,
+        columns.DATE: pl.Datetime,
+        columns.ISIN: pl.String,
+        columns.QUANTITY: pl.Float64,
+        columns.SALE_PROCEEDS_EUR: pl.Float64,
+        columns.ACQUISITION_COST_EUR: pl.Float64,
+        columns.GAIN_LOSS_EUR: pl.Float64,
     }
-    security_transactions = dataframe.filter(pl.col(type_col).is_in(purchase_types + sale_types))
+    security_transactions = dataframe.filter(pl.col(columns.TRANSACTION_TYPE).is_in(purchase_types + sale_types))
     if security_transactions.is_empty():
         return pl.DataFrame(schema=result_schema)
 
-    required_cols = [isin_col, quantity_col]
+    required_cols = [columns.ISIN, columns.QUANTITY]
     missing = [column for column in required_cols if column not in dataframe.columns]
     if missing:
         raise ValueError(f"Fehlende Spalten für die Aktienverkäufe: {missing}")
 
-    if security_transactions[isin_col].is_null().any() or security_transactions[quantity_col].is_null().any():
+    if security_transactions[columns.ISIN].is_null().any() or security_transactions[columns.QUANTITY].is_null().any():
         raise ValueError("Aktienkäufe und -verkäufe benötigen ISIN und Anzahl")
 
-    transactions = security_transactions.sort(date_col).to_dicts()
+    transactions = security_transactions.sort(columns.DATE).to_dicts()
     lots_by_isin: dict[str, deque[dict[str, Decimal]]] = {}
     results: list[dict[str, object]] = []
 
     for transaction in transactions:
-        isin = str(transaction[isin_col])
-        quantity = _to_decimal(transaction[quantity_col])
-        transaction_type = str(transaction[type_col])
+        isin = str(transaction[columns.ISIN])
+        quantity = _to_decimal(transaction[columns.QUANTITY])
+        transaction_type = str(transaction[columns.TRANSACTION_TYPE])
         if quantity <= QUANTITY_ZERO:
             raise ValueError(f"Ungültige Anzahl für {isin}: {quantity}")
 
         if transaction_type in purchase_types:
-            cost_eur = _to_decimal(transaction[eur_col], AMOUNT_PRECISION).copy_negate()
+            cost_eur = _to_decimal(transaction[columns.NET_AMOUNT_EUR], AMOUNT_PRECISION).copy_negate()
             lots_by_isin.setdefault(isin, deque()).append({"quantity": quantity, "cost_eur": cost_eur})
             continue
 
@@ -104,16 +101,16 @@ def calculate_realized_stock_results(
                 "Ergänzen Sie Käufe aus Vorjahren in der CSV."
             )
 
-        proceeds_eur = _to_decimal(transaction[eur_col], AMOUNT_PRECISION)
+        proceeds_eur = _to_decimal(transaction[columns.NET_AMOUNT_EUR], AMOUNT_PRECISION)
         acquisition_cost_eur = _round_decimal(acquisition_cost_eur, AMOUNT_PRECISION)
         results.append(
             {
-                date_col: transaction[date_col],
-                isin_col: isin,
-                quantity_col: float(quantity),
-                "Verkaufserloes_EUR": float(proceeds_eur),
-                "Anschaffungskosten_EUR": float(acquisition_cost_eur),
-                "Gewinn_Verlust_EUR": float(_round_decimal(proceeds_eur - acquisition_cost_eur, AMOUNT_PRECISION)),
+                columns.DATE: transaction[columns.DATE],
+                columns.ISIN: isin,
+                columns.QUANTITY: float(quantity),
+                columns.SALE_PROCEEDS_EUR: float(proceeds_eur),
+                columns.ACQUISITION_COST_EUR: float(acquisition_cost_eur),
+                columns.GAIN_LOSS_EUR: float(_round_decimal(proceeds_eur - acquisition_cost_eur, AMOUNT_PRECISION)),
             }
         )
 

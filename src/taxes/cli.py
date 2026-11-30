@@ -8,15 +8,16 @@ from loguru import logger
 
 from taxes.elster_export import export_elster_mapping
 from taxes.fx_rates import CACHE_FILE, DailyFXRateFetcher
+from taxes.transactions import CsvColumns
 from taxes.reporting import (
     export_details,
     format_amount,
     print_section,
     print_stock_sale_tax_note,
 )
+from taxes import columns
 from taxes.result import Result
 from taxes.service import (
-    DEFAULT_COLUMNS,
     DEFAULT_DIVIDEND_TYPES,
     DEFAULT_INTEREST_TYPES,
     DEFAULT_PURCHASE_TYPES,
@@ -73,37 +74,22 @@ def parse_args() -> Namespace:
         default=DEFAULT_SALE_TYPES,
         help="Transaktionstypen für Wertpapierverkäufe",
     )
-    parser.add_argument("--col-date", default=DEFAULT_COLUMNS["date"], help="Datum-Spalte")
-    parser.add_argument("--col-name", default=DEFAULT_COLUMNS["name"], help="Name-Spalte")
+    parser.add_argument("--col-date", default=columns.DATE, help="Datum-Spalte")
+    parser.add_argument("--col-name", default=columns.NAME, help="Name-Spalte")
     parser.add_argument(
         "--col-type",
-        default=DEFAULT_COLUMNS["transaction_type"],
+        default=columns.TRANSACTION_TYPE,
         help="Transaktionstyp-Spalte",
     )
-    parser.add_argument("--col-currency", default=DEFAULT_COLUMNS["currency"], help="Währung-Spalte")
-    parser.add_argument("--col-amount", default=DEFAULT_COLUMNS["net_amount"], help="Nettobetrag-Spalte")
+    parser.add_argument("--col-currency", default=columns.CURRENCY, help="Währung-Spalte")
+    parser.add_argument("--col-amount", default=columns.NET_AMOUNT, help="Nettobetrag-Spalte")
     parser.add_argument(
         "--col-withholding-tax",
-        default=DEFAULT_COLUMNS["withholding_tax"],
+        default=columns.WITHHOLDING_TAX,
         help="Spalte mit einbehaltener Quellensteuer (optional)",
     )
-    parser.add_argument(
-        "--col-withholding-tax-eur",
-        default=DEFAULT_COLUMNS["withholding_tax_eur"],
-        help="EUR-Spalte fuer Quellensteuer (Output)",
-    )
-    parser.add_argument("--col-isin", default=DEFAULT_COLUMNS["isin"], help="ISIN-Spalte")
-    parser.add_argument("--col-quantity", default=DEFAULT_COLUMNS["quantity"], help="Anzahl-Spalte")
-    parser.add_argument(
-        "--col-eur",
-        default=DEFAULT_COLUMNS["net_amount_eur"],
-        help="EUR-Spalte (Output)",
-    )
-    parser.add_argument(
-        "--col-gross-eur",
-        default=DEFAULT_COLUMNS["gross_amount_eur"],
-        help="EUR-Spalte für die Bruttoerträge vor Quellensteuer (Output)",
-    )
+    parser.add_argument("--col-isin", default=columns.ISIN, help="ISIN-Spalte")
+    parser.add_argument("--col-quantity", default=columns.QUANTITY, help="Anzahl-Spalte")
     parser.add_argument("--round", action="store_true", help="Ergebnisse auf ganze Euro runden")
     parser.add_argument("--no-details", action="store_true", help="Details nicht ausgeben")
     parser.add_argument("--output", help="Ergebnisse in CSV-Datei schreiben")
@@ -154,7 +140,7 @@ def _print_cli_output(result: Result) -> None:
         f"2. Anlage KAP (Zeile 19 - Ausländische Zinsen):   {format_amount(rt.interest.total, rt.config.round_amount)}"
     )
     logger.info(zinsen_text)
-    if rt.config.col_withholding_tax_eur in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
+    if columns.WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
         logger.info(
             "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): "
             f"{format_amount(wts.foreign_creditable, rt.config.round_amount)}"
@@ -195,54 +181,54 @@ def _print_cli_output(result: Result) -> None:
             )
     stock_sales_text = f"5. Realisierte Gewinne/Verluste aus Aktienverkäufen: {format_amount(rt.stock_sales.total, rt.config.round_amount)}"
     logger.info(stock_sales_text)
-    print_stock_sale_tax_note(rt.stock_sales.transactions, "Gewinn_Verlust_EUR", rt.config.round_amount)
+    print_stock_sale_tax_note(rt.stock_sales.transactions, columns.GAIN_LOSS_EUR, rt.config.round_amount)
 
 
 def _print_cli_details(result: Result) -> None:
     rt = result
     detail_cols: list[str] = [
-        rt.config.col_date,
-        rt.config.col_name,
-        rt.config.col_amount,
-        rt.config.col_currency,
-        rt.config.col_eur,
-        rt.config.col_gross_eur,
-        rt.config.col_withholding_tax,
-        rt.config.col_withholding_tax_eur,
-        "Formular",
-        "Quellenstaat",
-        "Steuerbehandlung",
-        "Anrechenbare_Quellensteuer_EUR",
-        "Nicht_anrechenbare_Quellensteuer_EUR",
-        "Inlaendische_Kapitalertragsteuer_EUR",
-        "Solidaritaetszuschlag_EUR",
-        "Nicht_klassifizierte_Steuer_EUR",
+        columns.DATE,
+        columns.NAME,
+        columns.NET_AMOUNT,
+        columns.CURRENCY,
+        columns.NET_AMOUNT_EUR,
+        columns.GROSS_AMOUNT_EUR,
+        columns.WITHHOLDING_TAX,
+        columns.WITHHOLDING_TAX_EUR,
+        columns.FORM,
+        columns.SOURCE_COUNTRY,
+        columns.TAX_TREATMENT,
+        columns.CREDITABLE_TAX_EUR,
+        columns.EXCESS_TAX_EUR,
+        columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR,
+        columns.SOLIDARITY_SURCHARGE_EUR,
+        columns.UNCLASSIFIED_TAX_EUR,
     ]
     print_section(
-        "Details Dividenden", rt.dividends.transactions, detail_cols, rt.config.col_gross_eur, rt.config.round_amount
+        "Details Dividenden", rt.dividends.transactions, detail_cols, columns.GROSS_AMOUNT_EUR, rt.config.round_amount
     )
     print_section(
-        "Details Zinsen", rt.interest.transactions, detail_cols, rt.config.col_gross_eur, rt.config.round_amount
+        "Details Zinsen", rt.interest.transactions, detail_cols, columns.GROSS_AMOUNT_EUR, rt.config.round_amount
     )
     print_section(
         "Details separate Quellensteuer-Buchungen",
         rt.withholding_tax_transactions,
         detail_cols,
-        rt.config.col_eur,
+        columns.NET_AMOUNT_EUR,
         rt.config.round_amount,
     )
     print_section(
         "Details Aktienverkäufe",
         rt.stock_sales.transactions,
         [
-            rt.config.col_date,
-            rt.config.col_isin,
-            rt.config.col_quantity,
-            "Verkaufserloes_EUR",
-            "Anschaffungskosten_EUR",
-            "Gewinn_Verlust_EUR",
+            columns.DATE,
+            columns.ISIN,
+            columns.QUANTITY,
+            columns.SALE_PROCEEDS_EUR,
+            columns.ACQUISITION_COST_EUR,
+            columns.GAIN_LOSS_EUR,
         ],
-        "Gewinn_Verlust_EUR",
+        columns.GAIN_LOSS_EUR,
         rt.config.round_amount,
     )
 
@@ -274,17 +260,16 @@ def main() -> None:
             withholding_tax_types=args.withholding_tax_types,
             purchase_types=args.purchase_types,
             sale_types=args.sale_types,
-            col_date=args.col_date,
-            col_name=args.col_name,
-            col_type=args.col_type,
-            col_currency=args.col_currency,
-            col_amount=args.col_amount,
-            col_withholding_tax=args.col_withholding_tax,
-            col_withholding_tax_eur=args.col_withholding_tax_eur,
-            col_isin=args.col_isin,
-            col_quantity=args.col_quantity,
-            col_eur=args.col_eur,
-            col_gross_eur=args.col_gross_eur,
+            csv_columns=CsvColumns(
+                date=args.col_date,
+                name=args.col_name,
+                transaction_type=args.col_type,
+                currency=args.col_currency,
+                net_amount=args.col_amount,
+                withholding_tax=args.col_withholding_tax,
+                isin=args.col_isin,
+                quantity=args.col_quantity,
+            ),
             round_amount=args.round,
             withholding_tax_rules_path=args.withholding_tax_rules,
         )

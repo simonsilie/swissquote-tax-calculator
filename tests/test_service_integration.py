@@ -4,6 +4,7 @@ import polars as pl
 import pytest
 
 from taxes.service import TaxConfig, calculate_taxes
+from taxes.transactions import CsvColumns
 from tests.fakes import FakeFXRateFetcher
 
 
@@ -14,6 +15,10 @@ CSV_CONTENT = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 FUND_SALE_CSV_CONTENT = """Datum;Transaktionen;Name;ISIN;Anzahl;Nettobetrag;Kosten;Währung
 01-01-2025 09:00:00;Kauf;World ETF;IE00B3RBWM25;10.0;-1000.00;0.00;EUR
 01-03-2025 09:00:00;Verkauf;World ETF;IE00B3RBWM25;10.0;1200.00;0.00;EUR
+"""
+
+CUSTOM_HEADER_CSV_CONTENT = """Date;Type;Name;ISIN;Amount;Kosten;Quellensteuer;Currency
+31-12-2025 15:57:09;Dividende;US ETF;US0000000001;85.00;-1.00;-15.00;USD
 """
 
 FUND_RULES_TOML = """[[security]]
@@ -85,3 +90,29 @@ def test_fund_sales_are_not_reported_as_stock_sales(tmp_path: Path) -> None:
                 withholding_tax_rules_path=rules_file,
             )
         )
+
+
+def test_custom_csv_headers_are_mapped_to_the_internal_columns(tmp_path: Path) -> None:
+    """A custom tax column replaces the Swissquote ``Kosten`` column instead of colliding with it."""
+    # Arrange
+    csv_file = tmp_path / "transactions.csv"
+    csv_file.write_text(CUSTOM_HEADER_CSV_CONTENT, encoding="latin1")
+    config = TaxConfig(
+        csv_file=csv_file,
+        csv_columns=CsvColumns(
+            date="Date",
+            transaction_type="Type",
+            currency="Currency",
+            net_amount="Amount",
+            withholding_tax="Quellensteuer",
+        ),
+        fx_fetcher=FakeFXRateFetcher({"USD": 2.0}),
+    )
+
+    # Act
+    result = calculate_taxes(config)
+
+    # Assert
+    # 85.00 USD net + 15.00 USD tax = 100.00 USD gross at 2.0 USD/EUR = 50 EUR
+    assert result.dividends.total_foreign_shares == pytest.approx(50.0)
+    assert result.withholding_tax_summary.unclassified == pytest.approx(7.5)

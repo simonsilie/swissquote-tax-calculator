@@ -57,11 +57,6 @@ def test_partial_sale_costs_split_that_does_not_divide_evenly() -> None:
         dataframe,
         ["Kauf"],
         ["Verkauf"],
-        "Datum",
-        "Transaktionen",
-        "ISIN",
-        "Anzahl",
-        "Nettobetrag_EUR",
     ).sort("Datum")
 
     # 1000.01 EUR splits to 500.01 + 500.00, not 500.01 + 500.01.
