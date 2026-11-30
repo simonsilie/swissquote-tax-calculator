@@ -1,6 +1,11 @@
+from datetime import datetime
 from pathlib import Path
 
-from taxes.service import TaxConfig
+import polars as pl
+import pytest
+
+from taxes.service import TaxConfig, evaluate_transactions
+from taxes.withholding_tax import SecurityTaxRule, SecurityTaxRules
 from tests.fakes import FakeFXRateFetcher
 
 
@@ -16,3 +21,48 @@ def test_rate_source_is_optional_until_calculation() -> None:
     # Assert
     assert default_config.fx_fetcher is None
     assert injected_config.fx_fetcher is fetcher
+
+
+def transactions(**overrides: list[object]) -> pl.DataFrame:
+    rows: dict[str, list[object]] = {
+        "Datum": [datetime(2025, 3, 1), datetime(2025, 6, 1), datetime(2024, 6, 1)],
+        "Transaktionen": ["Dividende", "Zinsen auf Einlagen", "Dividende"],
+        "ISIN": ["US0000000001", None, "US0000000001"],
+        "Anzahl": [1.0, 1.0, 1.0],
+        "Nettobetrag": [85.0, 4.0, 85.0],
+        "Kosten": [-15.0, 0.0, -15.0],
+        "Währung": ["USD", "USD", "USD"],
+    }
+    rows.update(overrides)
+    return pl.DataFrame(rows)
+
+
+def test_evaluate_transactions_reports_the_selected_tax_year_in_eur() -> None:
+    # Arrange
+    rules = SecurityTaxRules(country_rules={"US": SecurityTaxRule("US", "foreign", 0.15)})
+    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
+
+    # Act
+    result = evaluate_transactions(transactions(), rules, FakeFXRateFetcher({"USD": 2.0}), config)
+
+    # Assert
+    # 85.00 USD net + 15.00 USD tax = 100.00 USD gross at 2.0 USD/EUR = 50 EUR
+    assert result.tax_year == 2025
+    assert result.dividends.total_foreign_shares == pytest.approx(50.0)
+    assert result.interest.total == pytest.approx(2.0)
+    assert result.withholding_tax_summary.foreign_creditable == pytest.approx(7.5)
+
+
+def test_evaluate_transactions_rejects_sales_of_funds() -> None:
+    # Arrange
+    sales = transactions(
+        Transaktionen=["Kauf", "Verkauf", "Kauf"],
+        ISIN=["IE00B3RBWM25"] * 3,
+        Nettobetrag=[-100.0, 120.0, -100.0],
+    )
+    rules = SecurityTaxRules({"IE00B3RBWM25": SecurityTaxRule("IE", "foreign", 0.0, "fund")})
+    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="IE00B3RBWM25"):
+        evaluate_transactions(sales, rules, FakeFXRateFetcher({"USD": 1.0}), config)
