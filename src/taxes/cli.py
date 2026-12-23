@@ -6,7 +6,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from taxes import transactions as tx
+from taxes import columns
 from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, export_summary
 from taxes.reporting import (
     export_details,
@@ -55,7 +55,7 @@ def _print_cli_output(result: Result) -> None:
         f"2. Anlage KAP (Zeile 19 - Ausländische Zinsen):   {format_amount(rt.interest.total, rt.config.round_amount)}"
     )
     logger.info(zinsen_text)
-    if tx.COL_WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
+    if columns.WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
         logger.info(
             "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): "
             f"{format_amount(wts.foreign_creditable, rt.config.round_amount)}"
@@ -96,27 +96,33 @@ def _print_cli_output(result: Result) -> None:
             )
     stock_sales_text = f"5. Realisierte Gewinne/Verluste aus Aktienverkäufen: {format_amount(rt.stock_sales.total, rt.config.round_amount)}"
     logger.info(stock_sales_text)
-    print_stock_sale_tax_note(rt.stock_sales.transactions, "Gewinn_Verlust_EUR", rt.config.round_amount)
+    print_stock_sale_tax_note(rt.stock_sales.transactions, columns.GAIN_LOSS_EUR, rt.config.round_amount)
 
 
 def _print_cli_details(result: Result) -> None:
     rt = result
     print_section(
-        "Details Dividenden", rt.dividends.transactions, DETAIL_COLUMNS, tx.COL_GROSS_EUR, rt.config.round_amount
+        "Details Dividenden",
+        rt.dividends.transactions,
+        DETAIL_COLUMNS,
+        columns.GROSS_AMOUNT_EUR,
+        rt.config.round_amount,
     )
-    print_section("Details Zinsen", rt.interest.transactions, DETAIL_COLUMNS, tx.COL_GROSS_EUR, rt.config.round_amount)
+    print_section(
+        "Details Zinsen", rt.interest.transactions, DETAIL_COLUMNS, columns.GROSS_AMOUNT_EUR, rt.config.round_amount
+    )
     print_section(
         "Details separate Quellensteuer-Buchungen",
         rt.withholding_tax_transactions,
         DETAIL_COLUMNS,
-        tx.COL_EUR,
+        columns.NET_AMOUNT_EUR,
         rt.config.round_amount,
     )
     print_section(
         "Details Aktienverkäufe",
         rt.stock_sales.transactions,
         SALE_COLUMNS,
-        "Gewinn_Verlust_EUR",
+        columns.GAIN_LOSS_EUR,
         rt.config.round_amount,
     )
 

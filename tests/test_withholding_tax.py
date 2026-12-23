@@ -122,19 +122,13 @@ def test_unconfigured_isin_costs_are_not_credited() -> None:
         {
             "ISIN": ["GB0000000001"],
             "Nettobetrag_EUR": [66.67],
-            "Kosten_EUR": [-10.0],
+            "Quellensteuer_EUR": [-10.0],
         }
     )
     rules = SecurityTaxRules()
 
     # Act
-    classified, summary = classify_embedded_withholding_taxes(
-        dataframe,
-        rules,
-        "ISIN",
-        "Nettobetrag_EUR",
-        "Kosten_EUR",
-    )
+    classified, summary = classify_embedded_withholding_taxes(dataframe, rules)
 
     # Assert
     assert summary.foreign_creditable == 0.0
@@ -149,7 +143,7 @@ def test_classify_embedded_withholding_taxes_applies_the_credit_limit() -> None:
         {
             "ISIN": ["CH0012032048", "DE0007164600", "12345"],
             "Nettobetrag_EUR": [65.0, 73.625, 85.0],
-            "Kosten_EUR": [-35.0, -26.375, -15.0],
+            "Quellensteuer_EUR": [-35.0, -26.375, -15.0],
         }
     )
     rules = SecurityTaxRules(
@@ -160,13 +154,7 @@ def test_classify_embedded_withholding_taxes_applies_the_credit_limit() -> None:
     )
 
     # Act
-    classified, summary = classify_embedded_withholding_taxes(
-        dataframe,
-        rules,
-        "ISIN",
-        "Nettobetrag_EUR",
-        "Kosten_EUR",
-    )
+    classified, summary = classify_embedded_withholding_taxes(dataframe, rules)
 
     # Assert
     assert summary.foreign_creditable == 15.0
@@ -235,7 +223,7 @@ def test_tag_dividend_forms_splits_funds_domestic_and_foreign_shares() -> None:
     )
 
     # Act
-    tagged = tag_dividend_forms(dataframe, rules, "ISIN")
+    tagged = tag_dividend_forms(dataframe, rules)
 
     # Assert
     assert tagged["Formular"].to_list() == [

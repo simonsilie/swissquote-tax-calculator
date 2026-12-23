@@ -15,7 +15,7 @@ from pathlib import Path
 
 import polars as pl
 
-from taxes import transactions as tx
+from taxes import columns
 from taxes.elster_export import export_elster_mapping
 from taxes.reporting import format_amount
 from taxes.result import Result
@@ -35,30 +35,30 @@ __all__ = [
 ]
 
 DETAIL_COLUMNS: tuple[str, ...] = (
-    tx.COL_DATE,
-    tx.COL_NAME,
-    tx.COL_AMOUNT,
-    tx.COL_CURRENCY,
-    tx.COL_EUR,
-    tx.COL_GROSS_EUR,
-    tx.COL_WITHHOLDING_TAX,
-    tx.COL_WITHHOLDING_TAX_EUR,
-    "Formular",
-    "Quellenstaat",
-    "Steuerbehandlung",
-    "Anrechenbare_Quellensteuer_EUR",
-    "Nicht_anrechenbare_Quellensteuer_EUR",
-    "Inlaendische_Kapitalertragsteuer_EUR",
-    "Solidaritaetszuschlag_EUR",
-    "Nicht_klassifizierte_Steuer_EUR",
+    columns.DATE,
+    columns.NAME,
+    columns.NET_AMOUNT,
+    columns.CURRENCY,
+    columns.NET_AMOUNT_EUR,
+    columns.GROSS_AMOUNT_EUR,
+    columns.WITHHOLDING_TAX,
+    columns.WITHHOLDING_TAX_EUR,
+    columns.FORM,
+    columns.SOURCE_COUNTRY,
+    columns.TAX_TREATMENT,
+    columns.CREDITABLE_TAX_EUR,
+    columns.EXCESS_TAX_EUR,
+    columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR,
+    columns.SOLIDARITY_SURCHARGE_EUR,
+    columns.UNCLASSIFIED_TAX_EUR,
 )
 SALE_COLUMNS: tuple[str, ...] = (
-    tx.COL_DATE,
-    tx.COL_ISIN,
-    tx.COL_QUANTITY,
-    "Verkaufserloes_EUR",
-    "Anschaffungskosten_EUR",
-    "Gewinn_Verlust_EUR",
+    columns.DATE,
+    columns.ISIN,
+    columns.QUANTITY,
+    columns.SALE_PROCEEDS_EUR,
+    columns.ACQUISITION_COST_EUR,
+    columns.GAIN_LOSS_EUR,
 )
 
 
@@ -123,7 +123,7 @@ def build_results_view(result: Result) -> ResultsView:
         return format_amount(value, result.config.round_amount)
 
     withholding_tax: WithholdingTaxView | None = None
-    if tx.COL_WITHHOLDING_TAX_EUR in result.df.columns or not result.withholding_tax_transactions.is_empty():
+    if columns.WITHHOLDING_TAX_EUR in result.df.columns or not result.withholding_tax_transactions.is_empty():
         summary = result.withholding_tax_summary
         withholding_tax = WithholdingTaxView(
             creditable_metric=Metric("Zeile 41", fmt(summary.foreign_creditable)),
@@ -193,21 +193,21 @@ def build_details_view(result: Result) -> DetailsView:
                 "Dividenden",
                 result.dividends.transactions,
                 DETAIL_COLUMNS,
-                tx.COL_GROSS_EUR,
+                columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Zinsen",
                 result.interest.transactions,
                 DETAIL_COLUMNS,
-                tx.COL_GROSS_EUR,
+                columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Quellensteuer-Buchungen",
                 result.withholding_tax_transactions,
                 DETAIL_COLUMNS,
-                tx.COL_EUR,
+                columns.NET_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,

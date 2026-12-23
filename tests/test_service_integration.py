@@ -16,6 +16,10 @@ FUND_SALE_CSV_CONTENT = """Datum;Transaktionen;Name;ISIN;Anzahl;Nettobetrag;Kost
 01-03-2025 09:00:00;Verkauf;World ETF;IE00B3RBWM25;10.0;1200.00;0.00;EUR
 """
 
+CUSTOM_HEADER_CSV_CONTENT = """Date;Type;Name;ISIN;Amount;Kosten;Quellensteuer;Currency
+31-12-2025 15:57:09;Dividende;US ETF;US0000000001;85.00;-1.00;-15.00;USD
+"""
+
 FUND_RULES_TOML = """[[security]]
 isin = "IE00B3RBWM25"
 source_country = "IE"
@@ -85,3 +89,11 @@ def test_fund_sales_are_not_reported_as_stock_sales(tmp_path: Path) -> None:
                 withholding_tax_rules_path=rules_file,
             )
         )
+
+
+def test_nonstandard_headers_are_rejected(tmp_path: Path) -> None:
+    csv_file = tmp_path / "transactions.csv"
+    csv_file.write_text(CUSTOM_HEADER_CSV_CONTENT, encoding="latin1")
+
+    with pytest.raises(ValueError, match="Datum"):
+        calculate_taxes(TaxConfig(csv_file=csv_file))
