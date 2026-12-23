@@ -34,9 +34,15 @@ __all__ = [
     "export_summary",
 ]
 
-# Computed columns shown in the detail tabs in addition to the configured
-# input columns; the first three describe stock sales instead of income.
-_DETAIL_COLUMNS: tuple[str, ...] = (
+DETAIL_COLUMNS: tuple[str, ...] = (
+    columns.DATE,
+    columns.NAME,
+    columns.NET_AMOUNT,
+    columns.CURRENCY,
+    columns.NET_AMOUNT_EUR,
+    columns.GROSS_AMOUNT_EUR,
+    columns.WITHHOLDING_TAX,
+    columns.WITHHOLDING_TAX_EUR,
     columns.FORM,
     columns.SOURCE_COUNTRY,
     columns.TAX_TREATMENT,
@@ -46,7 +52,10 @@ _DETAIL_COLUMNS: tuple[str, ...] = (
     columns.SOLIDARITY_SURCHARGE_EUR,
     columns.UNCLASSIFIED_TAX_EUR,
 )
-_SALE_COLUMNS: tuple[str, ...] = (
+SALE_COLUMNS: tuple[str, ...] = (
+    columns.DATE,
+    columns.ISIN,
+    columns.QUANTITY,
     columns.SALE_PROCEEDS_EUR,
     columns.ACQUISITION_COST_EUR,
     columns.GAIN_LOSS_EUR,
@@ -160,24 +169,6 @@ def build_results_view(result: Result) -> ResultsView:
     )
 
 
-def _detail_columns() -> tuple[str, ...]:
-    return (
-        columns.DATE,
-        columns.NAME,
-        columns.NET_AMOUNT,
-        columns.CURRENCY,
-        columns.NET_AMOUNT_EUR,
-        columns.GROSS_AMOUNT_EUR,
-        columns.WITHHOLDING_TAX,
-        columns.WITHHOLDING_TAX_EUR,
-        *_DETAIL_COLUMNS,
-    )
-
-
-def _sale_columns() -> tuple[str, ...]:
-    return (columns.DATE, columns.ISIN, columns.QUANTITY, *_SALE_COLUMNS)
-
-
 def _detail_tab(
     result: Result,
     title: str,
@@ -195,35 +186,34 @@ def _detail_tab(
 
 def build_details_view(result: Result) -> DetailsView:
     """Map the transaction frames onto the four detail tabs."""
-    detail_columns = _detail_columns()
     return DetailsView(
         tabs=(
             _detail_tab(
                 result,
                 "Dividenden",
                 result.dividends.transactions,
-                detail_columns,
+                DETAIL_COLUMNS,
                 columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Zinsen",
                 result.interest.transactions,
-                detail_columns,
+                DETAIL_COLUMNS,
                 columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Quellensteuer-Buchungen",
                 result.withholding_tax_transactions,
-                detail_columns,
+                DETAIL_COLUMNS,
                 columns.NET_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Aktienverkäufe",
                 result.stock_sales.transactions,
-                _sale_columns(),
+                SALE_COLUMNS,
                 None,
             ),
         )
@@ -236,7 +226,7 @@ def export_summary(
     *,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
-    """Generate the ELSTER mapping files for the download buttons."""
+    """Generate the ELSTER mapping files."""
     return export_elster_mapping(
         output_dir=output_dir,
         tax_year=result.tax_year,

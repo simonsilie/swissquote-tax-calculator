@@ -1,10 +1,4 @@
-"""Internal column names of the transaction frames.
-
-The CSV loader renames the configured input columns to these names, so the
-calculation never needs a column mapping. They equal the Swissquote export
-headers, which keeps a standard CSV, the console output and the exports
-unchanged.
-"""
+"""Swissquote CSV headers and calculated transaction columns."""
 
 DATE = "Datum"
 NAME = "Name"

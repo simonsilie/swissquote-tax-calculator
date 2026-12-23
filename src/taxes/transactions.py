@@ -1,4 +1,3 @@
-from dataclasses import dataclass, fields
 from pathlib import Path
 
 import polars as pl
@@ -11,29 +10,6 @@ DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
 # CSV line numbering: line 1 is the header, data rows start at line 2.
 _ROW_NUMBER_OFFSET = 2
-
-
-@dataclass(frozen=True)
-class CsvColumns:
-    """CSV header of each input column; defaults match the Swissquote export."""
-
-    date: str = columns.DATE
-    name: str = columns.NAME
-    transaction_type: str = columns.TRANSACTION_TYPE
-    currency: str = columns.CURRENCY
-    net_amount: str = columns.NET_AMOUNT
-    withholding_tax: str = columns.WITHHOLDING_TAX
-    isin: str = columns.ISIN
-    quantity: str = columns.QUANTITY
-
-    def renames(self) -> dict[str, str]:
-        """Map each customized CSV header to its internal column name."""
-        internal = CsvColumns()
-        return {
-            getattr(self, field.name): getattr(internal, field.name)
-            for field in fields(self)
-            if getattr(self, field.name) != getattr(internal, field.name)
-        }
 
 
 def _row_numbers(dataframe: pl.DataFrame, mask: pl.Series, limit: int = _ROW_NUMBER_LIMIT) -> list[int]:
@@ -56,24 +32,14 @@ def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
     return "\n".join(lines)
 
 
-def load_csv(
-    path: Path,
-    encoding: str,
-    separator: str,
-    csv_columns: CsvColumns,
-) -> pl.DataFrame:
-    """Load and validate a Swissquote CSV and rename its columns to the internal names.
-
-    Validation runs on the CSV headers so that error messages name the
-    columns the user knows.
-    """
+def load_csv(path: Path) -> pl.DataFrame:
     try:
         dataframe = pl.read_csv(
             path,
-            encoding=encoding,
-            separator=separator,
+            encoding="latin1",
+            separator=";",
             try_parse_dates=True,
-            schema_overrides={csv_columns.date: pl.String},
+            schema_overrides={columns.DATE: pl.String},
         )
     except FileNotFoundError as error:
         raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
@@ -81,29 +47,20 @@ def load_csv(
         logger.error(f"Failed to read CSV '{path}': {error}")
         raise ValueError(f"Fehler beim Einlesen der CSV: {error}") from error
 
-    if csv_columns.date not in dataframe.columns:
-        raise ValueError(f"Fehler: Spalte '{csv_columns.date}' nicht gefunden")
+    if columns.DATE not in dataframe.columns:
+        raise ValueError(f"Fehler: Spalte '{columns.DATE}' nicht gefunden")
 
-    required = [csv_columns.transaction_type, csv_columns.currency, csv_columns.net_amount]
+    required = [columns.TRANSACTION_TYPE, columns.CURRENCY, columns.NET_AMOUNT]
     missing = [column for column in required if column not in dataframe.columns]
     if missing:
         raise ValueError(f"Fehler: Fehlende Spalten in CSV: {missing}")
 
-    dataframe = _validate_and_parse_dates(dataframe, csv_columns.date)
-    dataframe = _parse_numeric_column(dataframe, csv_columns.net_amount)
-    dataframe = _parse_numeric_column(dataframe, csv_columns.withholding_tax)
-    validate_data(dataframe, csv_columns.net_amount, csv_columns.currency, csv_columns.transaction_type)
+    dataframe = _validate_and_parse_dates(dataframe, columns.DATE)
+    dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT)
+    dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX)
+    validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
-    return _rename_to_internal_columns(dataframe, csv_columns)
-
-
-def _rename_to_internal_columns(dataframe: pl.DataFrame, csv_columns: CsvColumns) -> pl.DataFrame:
-    renames = {source: target for source, target in csv_columns.renames().items() if source in dataframe.columns}
-    # A CSV column that already carries an internal name but was not chosen for
-    # that role (e.g. Swissquote's "Kosten" next to a custom tax column) would
-    # collide with the rename; the calculation never reads it.
-    displaced = [target for target in renames.values() if target in dataframe.columns and target not in renames]
-    return dataframe.drop(displaced).rename(renames)
+    return dataframe
 
 
 def _validate_and_parse_dates(dataframe: pl.DataFrame, date_col: str) -> pl.DataFrame:
