@@ -201,10 +201,8 @@ class DailyFXRateFetcher:
             raise ValueError(f"Frankfurter API returned unexpected rate shape for {date_str}")
         result: dict[str, float] = {"EUR": 1.00}
         for curr in currencies:
-            if curr == "EUR":
+            if curr == "EUR" or curr not in day_rates:
                 continue
-            if curr not in day_rates:
-                raise ValueError(f"Frankfurter API returned no {curr} rate for {date_str}")
             rate = _validate_rate(day_rates[curr], f"{date_str}, {curr}")
             # Preserve the cache's four-decimal precision without rounding small rates to zero.
             result[curr] = round(rate, 4) or rate
@@ -233,7 +231,9 @@ class DailyFXRateFetcher:
 
         currencies = tuple(dict.fromkeys((*DEFAULT_CURRENCIES, currency)))
         daily_rates = self._fetch_daily_from_api(target_date, currencies)
-        updated_cache = {**self._cache, date_str: {**cached_rates, **daily_rates}}
+        if currency not in daily_rates:
+            raise ValueError(f"Frankfurter API returned no {currency} rate for {date_str}")
+        updated_cache = {**self._cache, date_str: {**daily_rates, **cached_rates}}
         self._store.save(updated_cache)
         self._cache = updated_cache
         return daily_rates[currency]
