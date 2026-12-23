@@ -33,10 +33,11 @@ class DividendSummary:
     total_funds: float
     tax_summary: WithholdingTaxSummary
     total_domestic_shares_with_tax: float = 0.0
+    total_domestic_shares_unresolved: float = 0.0
 
     @property
     def total_domestic_shares_without_tax(self) -> float:
-        return self.total_domestic_shares - self.total_domestic_shares_with_tax
+        return self.total_domestic_shares - self.total_domestic_shares_with_tax - self.total_domestic_shares_unresolved
 
 
 @dataclass(frozen=True)

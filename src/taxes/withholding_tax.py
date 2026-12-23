@@ -510,7 +510,7 @@ def classify_standalone_withholding_taxes(
     df_with_rules = df_with_rules.with_columns(
         # Domestic tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "domestic")
-        .then(pl.col("_raw_tax"))
+        .then(-pl.col(columns.NET_AMOUNT_EUR))
         .otherwise(0.0)
         .alias("_domestic_tax"),
         # Unclassified tax (foreign without gross income or no rule)

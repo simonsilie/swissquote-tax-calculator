@@ -29,6 +29,7 @@ def _generate_markdown(
     fund_dividends: pl.DataFrame,
     round_amount: bool,
     total_domestic_share_dividends_with_tax: float,
+    total_domestic_share_dividends_unresolved: float,
 ) -> Path:
     kap = KAP_LINES.get(tax_year)
     lines = [f"# ELSTER Tax Mapping Guide — Steuerjahr {tax_year}", ""]
@@ -55,7 +56,9 @@ def _generate_markdown(
         (
             kap.domestic_income if kap else None,
             "Inländische Kapitalerträge ohne inländischen Steuerabzug",
-            total_domestic_share_dividends - total_domestic_share_dividends_with_tax,
+            total_domestic_share_dividends
+            - total_domestic_share_dividends_with_tax
+            - total_domestic_share_dividends_unresolved,
         ),
         (kap.foreign_income if kap else None, "Ausländische Kapitalerträge", foreign_income),
         (kap.stock_gains if kap else None, "Aktiengewinne", stock_gains),
@@ -78,6 +81,10 @@ def _generate_markdown(
     )
     for line, label, amount in entries:
         lines.append(f"| Anlage KAP | {line or '—'} | {label} | {_fmt(amount, round_amount)} |")
+
+    if total_domestic_share_dividends_unresolved:
+        amount = _fmt(total_domestic_share_dividends_unresolved, round_amount)
+        lines.append(f"| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | {amount} |")
 
     lines.extend(
         [
@@ -225,6 +232,7 @@ def export_elster_mapping(
     round_amount: bool,
     *,
     total_domestic_share_dividends_with_tax: float = 0.0,
+    total_domestic_share_dividends_unresolved: float = 0.0,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate an ELSTER form mapping guide as Markdown and PDF.
@@ -245,6 +253,7 @@ def export_elster_mapping(
         fund_dividends=fund_dividends,
         round_amount=round_amount,
         total_domestic_share_dividends_with_tax=total_domestic_share_dividends_with_tax,
+        total_domestic_share_dividends_unresolved=total_domestic_share_dividends_unresolved,
     )
 
     _generate_pdf(md_path, pdf_renderer)

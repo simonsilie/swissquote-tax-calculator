@@ -171,17 +171,27 @@ def build_results_view(result: Result) -> ResultsView:
             line_label(kap.domestic_income if kap else None, "Inländisch ohne Steuerabzug"),
             fmt(result.dividends.total_domestic_shares_without_tax),
         ),
-        Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
-        Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
     ]
     if result.dividends.total_domestic_shares_with_tax:
-        dividend_metrics.insert(
-            1,
+        dividend_metrics.append(
             Metric(
                 line_label(kap.income_with_domestic_tax if kap else None, "Mit inländischem Steuerabzug"),
                 fmt(result.dividends.total_domestic_shares_with_tax),
             ),
         )
+    if result.dividends.total_domestic_shares_unresolved:
+        dividend_metrics.append(
+            Metric(
+                "Dividenden mit ungeklärter Steuerzuordnung",
+                fmt(result.dividends.total_domestic_shares_unresolved),
+            ),
+        )
+    dividend_metrics.extend(
+        [
+            Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
+            Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
+        ]
+    )
 
     return ResultsView(
         tax_year=result.tax_year,
@@ -265,6 +275,7 @@ def export_summary(
         tax_year=result.tax_year,
         total_domestic_share_dividends=result.dividends.total_domestic_shares,
         total_domestic_share_dividends_with_tax=result.dividends.total_domestic_shares_with_tax,
+        total_domestic_share_dividends_unresolved=result.dividends.total_domestic_shares_unresolved,
         total_foreign_share_dividends=result.dividends.total_foreign_shares,
         total_interest=result.interest.total,
         total_fund_dividends=result.dividends.total_funds,

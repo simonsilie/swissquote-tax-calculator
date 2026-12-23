@@ -191,6 +191,48 @@ def test_separate_domestic_withholding_tax_matches_the_dividend(tmp_path: Path) 
     assert "| Anlage KAP | 39 | Kapitalertragsteuer | 37.50 EUR |" in report
 
 
+@pytest.mark.parametrize("rebooked", [False, True])
+def test_separate_domestic_tax_reversal_reduces_net_withholding(tmp_path: Path, rebooked: bool) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
+30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
+30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR
+01-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;26.375;EUR
+"""
+    if rebooked:
+        csv_content += "02-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR\n"
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert f"| Anlage KAP | 39 | Kapitalertragsteuer | {25.0 if rebooked else 0.0:.2f} EUR |" in report
+    assert f"| Anlage KAP | 40 | Solidaritätszuschlag | {1.375 if rebooked else 0.0:.2f} EUR |" in report
+    assert ("| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report) == rebooked
+    untaxed = 0.0 if rebooked else 100.0
+    assert (
+        f"| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | {untaxed:.2f} EUR |" in report
+    )
+
+
+def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
+30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
+30-06-2026 10:44:32;Dividende;DE0007164600;30.00;EUR
+30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR
+15-07-2026 08:44:32;Dividende;DE0007164600;20.00;EUR
+"""
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Dividenden mit ungeklärter Steuerzuordnung: 130.00 EUR" in result.stdout
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 130.00 EUR |" in report
+    assert "| Anlage KAP | 7 |" not in report
+    assert "| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | 20.00 EUR |" in report
+    assert "| Anlage KAP | 39 | Kapitalertragsteuer | 25.00 EUR |" in report
+
+
 def test_fund_without_type_is_reported_as_unresolved(tmp_path: Path) -> None:
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 31-12-2025 15:57:09;Dividende;World ETF;IE00B3RBWM25;100.00;0.00;EUR

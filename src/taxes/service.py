@@ -167,17 +167,39 @@ def _summarize_dividends(
         if columns.TAX_TREATMENT in domestic_shares.columns
         else pl.lit(False)
     )
+    unresolved = pl.lit(False)
     if columns.ISIN in domestic_shares.columns and not standalone_taxes.is_empty():
         isin = pl.col(columns.ISIN).cast(pl.String).str.to_uppercase()
         date = pl.col(columns.DATE).dt.date()
         payment = pl.struct(isin, date)
-        tax_debits = standalone_taxes.filter(
-            (pl.col(columns.TAX_TREATMENT) == "domestic") & (pl.col(columns.NET_AMOUNT_EUR) < 0)
+        dividend_dates = (
+            domestic_shares.select(isin, date)
+            .group_by(columns.ISIN)
+            .agg(pl.col(columns.DATE).unique().alias("_dividend_dates"))
         )
-        same_day = payment.is_in(tax_debits.select(payment).to_series().implode())
-        same_isin = isin.is_in(tax_debits.select(isin).to_series().implode())
-        # A different booking date is unambiguous only for an ISIN with one dividend in the tax year.
-        has_domestic_tax |= (same_day & (pl.len().over(isin, date) == 1)) | (same_isin & (pl.len().over(isin) == 1))
+        dates = pl.col("_dividend_dates")
+        balances = (
+            standalone_taxes.filter(pl.col(columns.TAX_TREATMENT) == "domestic")
+            .select(isin, date, columns.NET_AMOUNT_EUR)
+            .join(dividend_dates, on=columns.ISIN)
+            .with_columns(
+                pl.when(dates.list.contains(pl.col(columns.DATE)))
+                .then(pl.col(columns.DATE))
+                .when(dates.list.len() == 1)
+                .then(dates.list.first())
+                .alias(columns.DATE)
+            )
+            .group_by(columns.ISIN, columns.DATE)
+            .agg(pl.col(columns.NET_AMOUNT_EUR).sum().alias("_tax_cash_flow"))
+        )
+        cash_flow = pl.col("_tax_cash_flow")
+        charged = balances.filter(pl.col(columns.DATE).is_not_null() & (cash_flow < 0))
+        has_charge = payment.is_in(charged.select(pl.struct(columns.ISIN, columns.DATE)).to_series().implode())
+        # A net credit on its own can reverse a charge assigned to another dividend of the same ISIN.
+        unassigned = balances.filter((pl.col(columns.DATE).is_null() & (cash_flow != 0)) | (cash_flow > 0))
+        ambiguous = isin.is_in(unassigned[columns.ISIN].implode()) | (has_charge & (pl.len().over(isin, date) > 1))
+        unresolved = ambiguous & ~has_domestic_tax
+        has_domestic_tax |= has_charge & ~ambiguous
 
     return DividendSummary(
         transactions=tagged,
@@ -186,6 +208,7 @@ def _summarize_dividends(
         funds=funds,
         total_domestic_shares=_gross_total(domestic_shares),
         total_domestic_shares_with_tax=_gross_total(domestic_shares.filter(has_domestic_tax)),
+        total_domestic_shares_unresolved=_gross_total(domestic_shares.filter(unresolved)),
         total_foreign_shares=_gross_total(foreign_shares),
         total_funds=_gross_total(funds),
         tax_summary=tax_summary,

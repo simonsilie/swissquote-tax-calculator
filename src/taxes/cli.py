@@ -52,6 +52,11 @@ def _print_cli_output(result: Result) -> None:
             f"   Anlage KAP ({taxed_label}): "
             f"{format_amount(rt.dividends.total_domestic_shares_with_tax, rt.config.round_amount)}"
         )
+    if rt.dividends.total_domestic_shares_unresolved:
+        logger.info(
+            "   Dividenden mit ungeklärter Steuerzuordnung: "
+            f"{format_amount(rt.dividends.total_domestic_shares_unresolved, rt.config.round_amount)}"
+        )
     logger.info(
         "   Anlage KAP (Ausländische Dividenden): "
         f"{format_amount(rt.dividends.total_foreign_shares, rt.config.round_amount)}"

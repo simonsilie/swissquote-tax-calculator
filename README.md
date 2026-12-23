@@ -141,9 +141,11 @@ Ausländische Dividenden fließen 2025 in Zeile 19 und 2026 in Zeile 16 ein.
 Beträge aus `Kosten` bleiben ohne passende Regel auch bei deutschen ISINs steuerlich ungeklärt.
 Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)
 werden ebenfalls klassifiziert. Inländische Abzüge werden als Kapitalertragsteuer und Soli ausgewiesen.
+Steuererstattungen mindern die Summe der inländischen Abzüge.
 Eine separate inländische Steuerbelastung zählt für Zeile 7 zur Dividende derselben ISIN am selben
 Kalendertag, sofern die Zuordnung eindeutig ist. Gibt es im Steuerjahr nur eine Dividende zur ISIN,
-kann der Buchungstag abweichen. Ausländische Abzüge ohne zugehörigen Bruttobetrag bleiben ungeklärt.
+kann der Buchungstag abweichen. Bei mehrdeutiger Zuordnung weist der Bericht die betroffenen
+Dividenden als ungeklärt ohne Formularzeile aus. Ausländische Abzüge ohne zugehörigen Bruttobetrag bleiben ungeklärt.
 
 ### Wechselkurse
 
