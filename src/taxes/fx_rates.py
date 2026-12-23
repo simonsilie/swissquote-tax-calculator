@@ -206,7 +206,8 @@ class DailyFXRateFetcher:
             if curr not in day_rates:
                 raise ValueError(f"Frankfurter API returned no {curr} rate for {date_str}")
             rate = _validate_rate(day_rates[curr], f"{date_str}, {curr}")
-            result[curr] = rate
+            # Preserve the cache's four-decimal precision without rounding small rates to zero.
+            result[curr] = round(rate, 4) or rate
         return result
 
     def get_fallback_rates(self, year: int) -> dict[str, float]:
@@ -226,12 +227,13 @@ class DailyFXRateFetcher:
 
         date_str = target_date.isoformat()
 
-        if date_str in self._cache and currency in self._cache[date_str]:
-            return _validate_rate(self._cache[date_str][currency], f"cache, {date_str}, {currency}")
+        cached_rates = self._cache.get(date_str, {})
+        if currency in cached_rates:
+            return _validate_rate(cached_rates[currency], f"cache, {date_str}, {currency}")
 
         currencies = tuple(dict.fromkeys((*DEFAULT_CURRENCIES, currency)))
         daily_rates = self._fetch_daily_from_api(target_date, currencies)
-        updated_cache = {**self._cache, date_str: daily_rates}
+        updated_cache = {**self._cache, date_str: {**cached_rates, **daily_rates}}
         self._store.save(updated_cache)
         self._cache = updated_cache
         return daily_rates[currency]

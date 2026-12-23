@@ -25,7 +25,7 @@ def test_daily_rates_are_persisted_and_reused() -> None:
     # Arrange
     cache = MemoryFXRateCache()
     fetcher = DailyFXRateFetcher(
-        cache=cache, fetch_json=FakeJsonAPI({"rates": {"USD": 1.09, "CHF": 0.94}}), offline=False
+        cache=cache, fetch_json=FakeJsonAPI({"rates": {"USD": 1.09004, "CHF": 0.94}}), offline=False
     )
 
     # Act
@@ -37,6 +37,27 @@ def test_daily_rates_are_persisted_and_reused() -> None:
     assert rates == {"USD": 1.09, "CHF": 0.94, "EUR": 1.0}
     assert reloaded_rates == rates
     assert cache.rates == {"2024-06-15": rates}
+
+
+def test_fetching_another_currency_keeps_cached_rates_for_the_same_day() -> None:
+    # Arrange
+    day = date(2025, 1, 15)
+    cache = MemoryFXRateCache()
+    api = FakeJsonAPI(
+        {"rates": {"USD": 1.05, "CHF": 0.94, "GBP": 0.83}},
+        {"rates": {"USD": 1.05, "CHF": 0.94, "JPY": 160.0}},
+    )
+    fetcher = DailyFXRateFetcher(cache=cache, fetch_json=api, offline=False)
+
+    # Act
+    gbp = fetcher.get_rate(day, "GBP")
+    jpy = fetcher.get_rate(day, "JPY")
+    cached_gbp = fetcher.get_rate(day, "GBP")
+    reloaded = DailyFXRateFetcher(cache=cache, fetch_json=FakeJsonAPI(), offline=False)
+
+    # Assert
+    assert gbp == cached_gbp == reloaded.get_rate(day, "GBP") == 0.83
+    assert jpy == reloaded.get_rate(day, "JPY") == 160.0
 
 
 @pytest.mark.parametrize(("year", "expected"), [(2020, 1.1421), (2024, 1.0825)])
