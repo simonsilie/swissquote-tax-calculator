@@ -41,7 +41,7 @@ class TaxConfig:
 def calculate_taxes(config: TaxConfig) -> Result:
     """Load the configured CSV and rules file and evaluate them."""
     rules = _load_rules(config.withholding_tax_rules_path)
-    transactions = load_csv(config.csv_file)
+    transactions = load_csv(config.csv_file, config.tax_year)
     fetcher = config.fx_fetcher if config.fx_fetcher is not None else DailyFXRateFetcher()
     return evaluate_transactions(transactions, rules, fetcher, config)
 
@@ -160,12 +160,18 @@ def _summarize_dividends(dividends: pl.DataFrame, rules: SecurityTaxRules) -> Di
     domestic_shares = tagged.filter(pl.col(columns.FORM) == DOMESTIC_SHARE_FORM)
     foreign_shares = tagged.filter(pl.col(columns.FORM) == FOREIGN_SHARE_FORM)
     funds = tagged.filter(pl.col(columns.FORM) == FUND_FORM)
+    domestic_with_tax = (
+        domestic_shares.filter(pl.col(columns.TAX_TREATMENT) == "domestic")
+        if columns.TAX_TREATMENT in domestic_shares.columns
+        else domestic_shares.head(0)
+    )
     return DividendSummary(
         transactions=tagged,
         domestic_shares=domestic_shares,
         foreign_shares=foreign_shares,
         funds=funds,
         total_domestic_shares=_gross_total(domestic_shares),
+        total_domestic_shares_with_tax=_gross_total(domestic_with_tax),
         total_foreign_shares=_gross_total(foreign_shares),
         total_funds=_gross_total(funds),
         tax_summary=tax_summary,

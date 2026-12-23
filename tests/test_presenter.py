@@ -16,7 +16,7 @@ def test_results_view_formats_the_summary_sections() -> None:
     # Assert
     assert view.tax_year == 2025
     assert [(metric.label, metric.value) for metric in view.dividend_metrics] == [
-        ("Zeile 18 - Inländisch", "0.00 EUR"),
+        ("Zeile 18 - Inländisch ohne Steuerabzug", "0.00 EUR"),
         ("Ausländische Dividenden", "50.00 EUR"),
         ("Anlage KAP-INV - Fonds/ETFs", "0.00 EUR"),
     ]

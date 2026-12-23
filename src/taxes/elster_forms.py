@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class KapLines:
+    income_with_domestic_tax: int
     domestic_income: int
     foreign_income: int
     stock_gains: int
@@ -15,8 +16,8 @@ class KapLines:
 # https://www.elster.de/eportal/helpGlobal?themaGlobal=help_est_ufa_10_2025
 # https://www.elster.de/eportal/helpGlobal?themaGlobal=help_est_ufa_10_2026
 KAP_LINES = {
-    2025: KapLines(18, 19, 20, 23, 37, 38, 41),
-    2026: KapLines(15, 16, 17, 19, 39, 40, 43),
+    2025: KapLines(7, 18, 19, 20, 23, 37, 38, 41),
+    2026: KapLines(7, 15, 16, 17, 19, 39, 40, 43),
 }
 
 KAP_INV_DISTRIBUTIONS = {

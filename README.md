@@ -131,11 +131,12 @@ und abweichender Besteuerung ist eine konkrete `[[security]]`-Ausnahme erforderl
 Mit dem optionalen Feld `instrument` wird zwischen Formularen unterschieden: `instrument = "fund"`
 weist die Ausschüttung der **Anlage KAP-INV** zu (Investmentfonds/ETFs), der Standard `"share"`
 ordnet die Dividende der **Anlage KAP** zu (Einzelaktien). Ohne passende Regel gilt `share`; ETFs
-müssen daher per `[[security]]`-Regel mit `instrument = "fund"` markiert werden.
+müssen daher per `[[security]]`-Regel mit `instrument = "fund"` markiert werden. Fehlt `fund_type`,
+erscheint die Bruttoausschüttung mit ungeklärter Fondsart ohne Formularzeile und Teilfreistellung.
 
-Einzelaktien werden zusätzlich nach Quellenstaat getrennt: deutsche Aktien (`source_country = "DE"`
-bzw. ISIN-Präfix `DE`) erscheinen als inländische Kapitalerträge in **Anlage KAP Zeile 18**, alle
-übrigen Aktien als ausländische Kapitalerträge in **Anlage KAP Zeile 19**. Diese Zeilennummern gelten für 2025. Für 2026 sind es Zeile 15 und 16.
+Dividenden deutscher Aktien mit inländischem Steuerabzug erscheinen in **Anlage KAP Zeile 7**.
+Ohne diesen Abzug werden deutsche Dividenden 2025 in Zeile 18 und 2026 in Zeile 15 ausgewiesen.
+Ausländische Dividenden fließen 2025 in Zeile 19 und 2026 in Zeile 16 ein.
 
 Ohne Regeldatei oder ohne passende ISIN-Regel wird kein Betrag aus `Kosten` automatisch als anrechenbare ausländische Quellensteuer
 ausgewiesen. Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)

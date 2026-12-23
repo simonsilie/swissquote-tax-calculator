@@ -166,16 +166,26 @@ def build_results_view(result: Result) -> ResultsView:
             ),
         )
 
+    dividend_metrics = [
+        Metric(
+            line_label(kap.domestic_income if kap else None, "Inländisch ohne Steuerabzug"),
+            fmt(result.dividends.total_domestic_shares_without_tax),
+        ),
+        Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
+        Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
+    ]
+    if result.dividends.total_domestic_shares_with_tax:
+        dividend_metrics.insert(
+            1,
+            Metric(
+                line_label(kap.income_with_domestic_tax if kap else None, "Mit inländischem Steuerabzug"),
+                fmt(result.dividends.total_domestic_shares_with_tax),
+            ),
+        )
+
     return ResultsView(
         tax_year=result.tax_year,
-        dividend_metrics=(
-            Metric(
-                line_label(kap.domestic_income if kap else None, "Inländisch"),
-                fmt(result.dividends.total_domestic_shares),
-            ),
-            Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
-            Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
-        ),
+        dividend_metrics=tuple(dividend_metrics),
         interest_metric=Metric("Ausländische Zinsen", fmt(result.interest.total)),
         foreign_income_metric=Metric(
             line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge"),
@@ -254,6 +264,7 @@ def export_summary(
         output_dir=output_dir,
         tax_year=result.tax_year,
         total_domestic_share_dividends=result.dividends.total_domestic_shares,
+        total_domestic_share_dividends_with_tax=result.dividends.total_domestic_shares_with_tax,
         total_foreign_share_dividends=result.dividends.total_foreign_shares,
         total_interest=result.interest.total,
         total_fund_dividends=result.dividends.total_funds,

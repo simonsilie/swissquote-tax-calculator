@@ -28,6 +28,7 @@ def _generate_markdown(
     stock_losses: float,
     fund_dividends: pl.DataFrame,
     round_amount: bool,
+    total_domestic_share_dividends_with_tax: float,
 ) -> Path:
     kap = KAP_LINES.get(tax_year)
     lines = [f"# ELSTER Tax Mapping Guide — Steuerjahr {tax_year}", ""]
@@ -45,8 +46,17 @@ def _generate_markdown(
             "|----------|-------|-------------|--------|",
         ]
     )
+    if total_domestic_share_dividends_with_tax:
+        line = kap.income_with_domestic_tax if kap else "—"
+        amount = _fmt(total_domestic_share_dividends_with_tax, round_amount)
+        lines.append(f"| Anlage KAP | {line} | Kapitalerträge mit inländischem Steuerabzug | {amount} |")
+
     entries = (
-        (kap.domestic_income if kap else None, "Inländische Kapitalerträge", total_domestic_share_dividends),
+        (
+            kap.domestic_income if kap else None,
+            "Inländische Kapitalerträge ohne inländischen Steuerabzug",
+            total_domestic_share_dividends - total_domestic_share_dividends_with_tax,
+        ),
         (kap.foreign_income if kap else None, "Ausländische Kapitalerträge", foreign_income),
         (kap.stock_gains if kap else None, "Aktiengewinne", stock_gains),
         (kap.stock_losses if kap else None, "Aktienverluste", abs(stock_losses)),
@@ -101,9 +111,9 @@ def _generate_markdown(
             "",
         ]
     )
-    fund_totals: dict[str, float] = {}
+    fund_totals: dict[str | None, float] = {}
     for row in fund_dividends.filter(pl.col(columns.FORM) == FUND_FORM).iter_rows(named=True):
-        fund_type = row[columns.FUND_TYPE] or "other"
+        fund_type = row[columns.FUND_TYPE]
         fund_totals[fund_type] = fund_totals.get(fund_type, 0.0) + float(row[columns.GROSS_AMOUNT_EUR] or 0.0)
 
     if fund_totals:
@@ -121,6 +131,9 @@ def _generate_markdown(
                     f"| Anlage KAP-INV | {line if kap else '—'} | {label} | {_fmt(gross, round_amount)} |"
                     f" {rate:.0%} | {_fmt(gross * (1 - rate), round_amount)} |"
                 )
+        if None in fund_totals:
+            gross = _fmt(fund_totals[None], round_amount)
+            lines.append(f"| Anlage KAP-INV | — | Fondsart ungeklärt | {gross} | — | — |")
         lines.append("")
 
     lines.extend(["## Rückforderung Schweizer Verrechnungssteuer (Nicht-ELSTER)", ""])
@@ -211,6 +224,7 @@ def export_elster_mapping(
     fund_dividends: pl.DataFrame,
     round_amount: bool,
     *,
+    total_domestic_share_dividends_with_tax: float = 0.0,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate an ELSTER form mapping guide as Markdown and PDF.
@@ -230,6 +244,7 @@ def export_elster_mapping(
         stock_losses=stock_losses,
         fund_dividends=fund_dividends,
         round_amount=round_amount,
+        total_domestic_share_dividends_with_tax=total_domestic_share_dividends_with_tax,
     )
 
     _generate_pdf(md_path, pdf_renderer)

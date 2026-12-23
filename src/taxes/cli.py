@@ -41,9 +41,17 @@ def _print_cli_output(result: Result) -> None:
     kap = KAP_LINES.get(rt.tax_year)
     logger.info("1. Dividenden (Bruttoerträge vor Quellensteuer):")
     logger.info(
-        f"   Anlage KAP ({line_label(kap.domestic_income if kap else None, 'Inländische Kapitalerträge, deutsche Aktien')}): "
-        f"{format_amount(rt.dividends.total_domestic_shares, rt.config.round_amount)}"
+        f"   Anlage KAP ({line_label(kap.domestic_income if kap else None, 'Inländische Kapitalerträge ohne inländischen Steuerabzug')}): "
+        f"{format_amount(rt.dividends.total_domestic_shares_without_tax, rt.config.round_amount)}"
     )
+    if rt.dividends.total_domestic_shares_with_tax:
+        taxed_label = line_label(
+            kap.income_with_domestic_tax if kap else None, "Kapitalerträge mit inländischem Steuerabzug"
+        )
+        logger.info(
+            f"   Anlage KAP ({taxed_label}): "
+            f"{format_amount(rt.dividends.total_domestic_shares_with_tax, rt.config.round_amount)}"
+        )
     logger.info(
         "   Anlage KAP (Ausländische Dividenden): "
         f"{format_amount(rt.dividends.total_foreign_shares, rt.config.round_amount)}"

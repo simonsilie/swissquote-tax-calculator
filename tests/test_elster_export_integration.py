@@ -112,7 +112,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     else:
         expected = (18, 19, 20, 23, 37, 38, 41) if year == 2025 else (15, 16, 17, 19, 39, 40, 43)
         labels = (
-            "Inländische Kapitalerträge",
+            "Inländische Kapitalerträge ohne inländischen Steuerabzug",
             "Ausländische Kapitalerträge",
             "Aktiengewinne",
             "Aktienverluste",
