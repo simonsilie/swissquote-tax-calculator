@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import polars as pl
+import pytest
+
 from tests.cli_test_helpers import run_cli
 
 
@@ -134,19 +137,21 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP (Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 95.24 EUR" in result.stdout
+    assert "Anlage KAP (Ausländische Dividenden): 95.24 EUR" in result.stdout
 
 
-def test_domestic_dividend_income_is_reported_gross_of_german_tax() -> None:
-    """A German dividend is declared with its gross amount before the 26.375% deduction."""
-    csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
-31-12-2025 15:57:09;Dividende;SAP;DE0007164600;73.625;-26.375;EUR
+@pytest.mark.parametrize(("year", "untaxed_line", "tax_line"), [(2025, 18, 37), (2026, 15, 39)])
+def test_domestic_dividends_are_split_by_german_tax(
+    tmp_path: Path, year: int, untaxed_line: int, tax_line: int
+) -> None:
+    csv_content = f"""Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
+31-12-{year} 15:57:09;Dividende;SAP;DE0007164600;73.625;-26.375;EUR
+30-12-{year} 15:57:09;Dividende;Siemens;DE0007236101;20.00;-10.00;EUR
 """
 
     result = run_cli(
         csv_content,
-        ["--no-details"],
-        environment=OFFLINE,
+        ["--output", str(tmp_path), "--no-details"],
         withholding_tax_rules="""[[security]]
 isin = "DE0007164600"
 source_country = "DE"
@@ -155,36 +160,129 @@ max_creditable_rate = 0.0
 """,
     )
 
-    assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP (Zeile 18 - Inländische Kapitalerträge, deutsche Aktien): 100.00 EUR" in result.stdout
+    assert result.returncode == 0, result.stderr
+    assert "Zeile 7 - Kapitalerträge mit inländischem Steuerabzug): 100.00 EUR" in result.stdout
+    assert f"Zeile {tax_line} - Kapitalertragsteuer: 25.00 EUR" in result.stdout
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report
+    assert (
+        f"| Anlage KAP | {untaxed_line} | Inländische Kapitalerträge ohne inländischen Steuerabzug | 30.00 EUR |"
+        in report
+    )
+    assert f"| Anlage KAP | {tax_line} | Kapitalertragsteuer | 25.00 EUR |" in report
 
 
-def test_fund_distribution_is_reported_in_anlage_kap_inv() -> None:
-    """A security flagged as a fund is reported on the Anlage KAP-INV line."""
+def test_separate_domestic_withholding_tax_matches_the_dividend(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
+30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
+30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR
+30-06-2026 12:45:00;Withholding Tax;DE0007236101;-13.1875;EUR
+01-07-2026 08:44:32;Dividende;DE0007236101;50.00;EUR
+15-07-2026 08:44:32;Dividende;DE0007164600;30.00;EUR
+30-06-2026 08:44:32;Dividende;DE0008404005;20.00;EUR
+"""
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 150.00 EUR |" in report
+    assert "| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | 50.00 EUR |" in report
+    assert "| Anlage KAP | 39 | Kapitalertragsteuer | 37.50 EUR |" in report
+
+
+@pytest.mark.parametrize("rebooked", [False, True])
+@pytest.mark.parametrize("embedded", [False, True])
+def test_separate_domestic_tax_reversal_reduces_net_withholding(tmp_path: Path, rebooked: bool, embedded: bool) -> None:
+    csv_content = "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
+    if embedded:
+        csv_content += "30-06-2026 08:44:32;Dividende;DE0007164600;73.625;-26.375;EUR\n"
+    else:
+        csv_content += (
+            "30-06-2026 08:44:32;Dividende;DE0007164600;100.00;0;EUR\n"
+            "30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
+        )
+    csv_content += "01-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;26.375;0;EUR\n"
+    if rebooked:
+        csv_content += "01-07-2026 13:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
+
+    result = run_cli(
+        csv_content,
+        ["--output", str(tmp_path), "--no-details"],
+        withholding_tax_rules="""[[security]]
+isin = "DE0007164600"
+source_country = "DE"
+tax_treatment = "domestic"
+max_creditable_rate = 0.0
+""",
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert f"| Anlage KAP | 39 | Kapitalertragsteuer | {25.0 if rebooked else 0.0:.2f} EUR |" in report
+    assert f"| Anlage KAP | 40 | Solidaritätszuschlag | {1.375 if rebooked else 0.0:.2f} EUR |" in report
+    assert ("| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report) == rebooked
+    untaxed = 0.0 if rebooked else 100.0
+    assert (
+        f"| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | {untaxed:.2f} EUR |" in report
+    )
+
+
+def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
+30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
+30-06-2026 10:44:32;Dividende;DE0007164600;30.00;EUR
+30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR
+15-07-2026 08:44:32;Dividende;DE0007164600;20.00;EUR
+"""
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Dividenden mit ungeklärter Steuerzuordnung: 130.00 EUR" in result.stdout
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 130.00 EUR |" in report
+    assert "| Anlage KAP | 7 |" not in report
+    assert "| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | 20.00 EUR |" in report
+    assert "| Anlage KAP | 39 | Kapitalertragsteuer | 25.00 EUR |" in report
+
+
+def test_fund_without_type_is_reported_as_unresolved(tmp_path: Path) -> None:
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 31-12-2025 15:57:09;Dividende;World ETF;IE00B3RBWM25;100.00;0.00;EUR
+31-12-2025 15:57:09;Dividende;Other Fund;IE0000000001;25.00;0.00;EUR
 """
 
     result = run_cli(
         csv_content,
-        ["--no-details"],
-        environment=OFFLINE,
+        ["--output", str(tmp_path), "--no-details"],
         withholding_tax_rules="""[[security]]
 isin = "IE00B3RBWM25"
 source_country = "IE"
 tax_treatment = "foreign"
 max_creditable_rate = 0.0
 instrument = "fund"
+
+[[security]]
+isin = "IE0000000001"
+source_country = "IE"
+tax_treatment = "foreign"
+max_creditable_rate = 0.0
+instrument = "fund"
+fund_type = "other"
 """,
     )
 
-    assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP-INV (Zeile 4 - Investmentfonds-/ETF-Ausschüttungen): 100.00 EUR" in result.stdout
-    assert "Anlage KAP (Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 0.00 EUR" in result.stdout
+    assert result.returncode == 0, result.stderr
+    assert "Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): 125.00 EUR" in result.stdout
+    assert "Anlage KAP (Ausländische Dividenden): 0.00 EUR" in result.stdout
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP-INV | — | Fondsart ungeklärt | 100.00 EUR | — | — |" in report
+    assert "| Anlage KAP-INV | 8 | Sonstige Investmentfonds | 25.00 EUR | 0% | 25.00 EUR |" in report
 
 
 def test_summary_combines_foreign_dividends_and_interest_in_line_19() -> None:
-    """Foreign dividends and interest are reported separately under Zeile 19."""
+    """Foreign dividends and interest are shown separately and included in Zeile 19."""
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 31-12-2025 15:57:09;Dividende;Nestle;CH0038863350;40.00;0.00;EUR
 30-06-2025 15:57:09;Zinsen auf Einlagen;;;10.00;0.00;EUR
@@ -203,8 +301,9 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 40.00 EUR" in result.stdout
-    assert "Zeile 19 - Ausländische Zinsen):   10.00 EUR" in result.stdout
+    assert "Ausländische Dividenden): 40.00 EUR" in result.stdout
+    assert "Ausländische Zinsen):   10.00 EUR" in result.stdout
+    assert "Zeile 19 - Ausländische Kapitalerträge): 50.00 EUR" in result.stdout
 
 
 def test_domestic_tax_position_is_reported_even_when_empty() -> None:
@@ -275,7 +374,7 @@ max_creditable_rate = 0.15
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
-    assert "Nicht in Zeile 41 (fehlende ISIN-Regel oder Bruttobetrag): 14.29 EUR" in result.stdout
+    assert "Nicht klassifiziert (fehlende ISIN-Regel oder Bruttobetrag): 14.29 EUR" in result.stdout
 
 
 def test_invalid_date_format_is_reported_with_row_numbers() -> None:
@@ -367,3 +466,89 @@ def test_negative_amounts_and_swissquote_conventions_parse() -> None:
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "50.00 EUR" in result.stdout  # 250 - 200 realized gain
+
+
+@pytest.mark.parametrize(
+    ("year", "income_prefix", "tax_prefix"), [(2026, "Zeile 16 - ", "Zeile 43 - "), (2024, "", "")]
+)
+def test_cli_uses_only_verified_lines(year: int, income_prefix: str, tax_prefix: str) -> None:
+    csv_content = f"""Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+01-01-{year} 08:44:32;Dividende;US0000000001;90;-10;EUR
+"""
+    result = run_cli(csv_content, ["--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert f"Anlage KAP ({income_prefix}Ausländische Kapitalerträge): 100.00 EUR" in result.stdout
+    assert f"Anlage KAP ({tax_prefix}Anrechenbare ausländische Steuern)" in result.stdout
+    if year == 2024:
+        assert "Zeile " not in result.stdout
+
+
+def test_output_details_accepts_integer_quantities_for_dividends_and_sales(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Anzahl;Nettobetrag;Währung
+01-01-2025 08:44:32;Kauf;US0000000001;2;-100;EUR
+02-01-2025 08:44:32;Dividende;US0000000001;2;10;EUR
+03-01-2025 08:44:32;Verkauf;US0000000001;1;60;EUR
+"""
+    result = run_cli(csv_content, ["--output", str(tmp_path)])
+
+    assert result.returncode == 0, result.stderr
+    details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert details.select("Kategorie", "Anzahl").rows() == [("Dividende", 2.0), ("Aktienverkauf", 1.0)]
+
+
+def test_csv_normalizes_both_amount_columns_after_100_plain_rows(tmp_path: Path) -> None:
+    csv_content = (
+        "Datum;Transaktionen;Nettobetrag;Kosten;Währung\n"
+        + "01-01-2025 08:44:32;Dividende;10;0;EUR\n" * 100
+        + "02-01-2025 08:44:32;Dividende;1'234.56;-1'000.25;EUR\n"
+    )
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert details.select("Nettobetrag", "Kosten", "Bruttobetrag_EUR").row(-1) == pytest.approx(
+        (1234.56, -1000.25, 2234.81)
+    )
+
+
+@pytest.mark.parametrize("future_amount", ["20.00", "ungültig"])
+def test_selected_year_ignores_later_csv_rows_before_validation(future_amount: str) -> None:
+    csv_content = f"""Datum;Transaktionen;ISIN;Anzahl;Nettobetrag;Kosten;Währung
+01-01-2026 08:44:32;Verkauf;GB0000000001;1;{future_amount};0;GBP
+01-01-2025 08:44:32;Dividende;US0000000001;1;10;0;EUR
+"""
+
+    result = run_cli(csv_content, ["--tax-year", "2025", "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Zeile 19 - Ausländische Kapitalerträge): 10.00 EUR" in result.stdout
+
+
+@pytest.mark.parametrize("future_quantity", ["1.5", "ungültig"])
+def test_selected_year_ignores_later_sale_quantities_after_100_rows(future_quantity: str) -> None:
+    csv_content = (
+        "Datum;Transaktionen;ISIN;Anzahl;Nettobetrag;Währung\n"
+        + "01-01-2025 08:44:32;Dividende;US0000000001;1;10;EUR\n" * 100
+        + f"01-01-2026 08:44:32;Verkauf;US0000000001;{future_quantity};20;EUR\n"
+        + "02-01-2025 08:44:32;Kauf;US0000000001;3;-30;EUR\n"
+        + "03-01-2025 08:44:32;Verkauf;US0000000001;1.5;20;EUR\n"
+    )
+
+    result = run_cli(csv_content, ["--tax-year", "2025", "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Zeile 19 - Ausländische Kapitalerträge): 1005.00 EUR" in result.stdout
+
+
+def test_selected_year_keeps_original_csv_line_in_validation_errors() -> None:
+    csv_content = """Datum;Transaktionen;Nettobetrag;Währung
+01-01-2026 08:44:32;Dividende;20;GBP
+01-01-2025 08:44:32;Dividende;ungültig;EUR
+"""
+
+    result = run_cli(csv_content, ["--tax-year", "2025", "--no-details"])
+
+    assert result.returncode != 0
+    assert "Zeile 3: 'ungültig'" in result.stderr

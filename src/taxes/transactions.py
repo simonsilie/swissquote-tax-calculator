@@ -10,17 +10,14 @@ DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
 # CSV line numbering: line 1 is the header, data rows start at line 2.
 _ROW_NUMBER_OFFSET = 2
+_CSV_ROW = "_csv_row"
 
 
 def _row_numbers(dataframe: pl.DataFrame, mask: pl.Series, limit: int = _ROW_NUMBER_LIMIT) -> list[int]:
     """Return the CSV line numbers (1-based, header = line 1) of rows matching ``mask``."""
-    return (
-        dataframe.with_row_index("CSV_Zeile", offset=_ROW_NUMBER_OFFSET)
-        .filter(mask)
-        .get_column("CSV_Zeile")
-        .head(limit)
-        .to_list()
-    )
+    if _CSV_ROW not in dataframe.columns:
+        dataframe = dataframe.with_row_index(_CSV_ROW, offset=_ROW_NUMBER_OFFSET)
+    return dataframe.filter(mask).get_column(_CSV_ROW).head(limit).to_list()
 
 
 def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
@@ -32,14 +29,13 @@ def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
     return "\n".join(lines)
 
 
-def load_csv(path: Path) -> pl.DataFrame:
+def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
     try:
         dataframe = pl.read_csv(
             path,
             encoding="latin1",
             separator=";",
-            try_parse_dates=True,
-            schema_overrides={columns.DATE: pl.String},
+            infer_schema=False,
         )
     except FileNotFoundError as error:
         raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
@@ -56,11 +52,17 @@ def load_csv(path: Path) -> pl.DataFrame:
         raise ValueError(f"Fehler: Fehlende Spalten in CSV: {missing}")
 
     dataframe = _validate_and_parse_dates(dataframe, columns.DATE)
+    if tax_year is not None:
+        detect_tax_year(dataframe, tax_year)
+        dataframe = dataframe.with_row_index(_CSV_ROW, offset=_ROW_NUMBER_OFFSET).filter(
+            pl.col(columns.DATE).dt.year() <= tax_year
+        )
     dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT)
     dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX)
+    dataframe = _parse_numeric_column(dataframe, columns.QUANTITY)
     validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
-    return dataframe
+    return dataframe.drop(_CSV_ROW) if tax_year is not None else dataframe
 
 
 def _validate_and_parse_dates(dataframe: pl.DataFrame, date_col: str) -> pl.DataFrame:

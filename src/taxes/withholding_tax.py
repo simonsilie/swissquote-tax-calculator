@@ -1,6 +1,8 @@
 """Classify withholding taxes using explicit ISIN-based tax rules."""
 
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 import tomllib
 
@@ -21,6 +23,7 @@ TEILFREISTELLUNG_RATES: dict[str, float] = {
     "equity": 0.30,
     "mixed": 0.15,
     "real_estate": 0.60,
+    "foreign_real_estate": 0.80,
     "other": 0.00,
 }
 
@@ -65,26 +68,21 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
         logger.debug(f"ISIN {key} without explicit rule — stays unclassified")
         return default
 
-    def _resolve_rule(self, isin: str) -> SecurityTaxRule | None:
-        """Resolve the rule for a single ISIN.
-
-        Lookup order: exact ISIN rule, then the two-letter ISIN prefix
-        (country) rule. German ISINs fall back to domestic treatment; every
-        other unconfigured ISIN stays unclassified — its ``Kosten`` must not
-        be treated as creditable foreign tax without an explicit rule.
-        """
+    def _resolve_rule(self, isin: str, *, allow_domestic_fallback: bool = True) -> SecurityTaxRule | None:
         if not isin:
             return None
         isin_upper = isin.upper()
-        rule = super().get(isin_upper, self.country_rules.get(isin_upper[:2]))
+        prefix = isin_upper[:2]
+        rule = super().get(isin_upper, self.country_rules.get(prefix))
         if rule is not None:
             return rule
-        prefix = isin_upper[:2]
-        if len(prefix) == 2 and prefix.isalpha() and prefix == "DE":
+        if allow_domestic_fallback and prefix == "DE":
             return SecurityTaxRule(source_country="DE", tax_treatment="domestic", max_creditable_rate=0.0)
         return None
 
-    def get_rules_for_isins(self, isins: pl.Series, isin_col_name: str = "isin") -> pl.DataFrame:
+    def get_rules_for_isins(
+        self, isins: pl.Series, isin_col_name: str = "isin", *, allow_domestic_fallback: bool = True
+    ) -> pl.DataFrame:
         """
         Vectorized rule lookup for a Polars Series of ISINs.
 
@@ -101,7 +99,7 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
 
         results = []
         for isin in isin_list:
-            rule = self._resolve_rule(str(isin) if isin else "")
+            rule = self._resolve_rule(str(isin) if isin else "", allow_domestic_fallback=allow_domestic_fallback)
             if rule:
                 results.append(
                     {
@@ -125,10 +123,8 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
                     }
                 )
 
-        if results:
-            return pl.DataFrame(results)
-        # Empty case: return DataFrame with correct schema but no rows
         return pl.DataFrame(
+            results,
             schema={
                 isin_col_name: pl.String,
                 "source_country": pl.String,
@@ -136,7 +132,7 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
                 "max_creditable_rate": pl.Float64,
                 "instrument": pl.String,
                 "fund_type": pl.String,
-            }
+            },
         )
 
 
@@ -177,6 +173,71 @@ class WithholdingTaxSummary:
             swiss_refundable=self.swiss_refundable + other.swiss_refundable,
         )
 
+    def with_domestic_amounts(self, transactions: pl.DataFrame) -> "WithholdingTaxSummary":
+        capital_gains_tax = float(transactions[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR].sum())
+        surcharge = float(transactions[columns.SOLIDARITY_SURCHARGE_EUR].sum())
+        return replace(
+            self,
+            domestic=capital_gains_tax + surcharge,
+            domestic_capital_gains_tax=capital_gains_tax,
+            domestic_solidarity_surcharge=surcharge,
+        )
+
+
+def cancel_domestic_tax_reversals(
+    dividends: pl.DataFrame, standalone: pl.DataFrame
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    if standalone.is_empty() or columns.ISIN not in standalone.columns:
+        return dividends, standalone
+
+    booking_columns = columns.ISIN, columns.CURRENCY, columns.DATE
+    domestic = pl.col(columns.TAX_TREATMENT) == "domestic"
+    bookings = (
+        standalone.with_row_index("_row", offset=dividends.height)
+        .filter(domestic)
+        .select("_row", *booking_columns, columns.NET_AMOUNT)
+    )
+    if bookings.filter(pl.col(columns.NET_AMOUNT) > 0).is_empty():
+        return dividends, standalone
+
+    if columns.WITHHOLDING_TAX in dividends.columns:
+        embedded = (
+            dividends.with_row_index("_row")
+            .filter(domestic)
+            .select("_row", *booking_columns, (-pl.col(columns.WITHHOLDING_TAX).abs()).alias(columns.NET_AMOUNT))
+        )
+        bookings = pl.concat([bookings, embedded], how="vertical_relaxed")
+
+    charges: dict[tuple[str, str, float], list[tuple[date, int]]] = defaultdict(list)
+    reversed_rows: list[int] = []
+    # Pair equal amounts in their booking currency before using either EUR tax amount.
+    bookings = bookings.sort(columns.DATE, columns.NET_AMOUNT).with_columns(pl.col(columns.DATE).dt.date())
+    for row, isin, currency, day, amount in bookings.iter_rows():
+        key = (isin.upper(), currency, abs(amount))
+        candidates = charges[key]
+        if amount < 0:
+            candidates.append((day, row))
+        elif candidates and (candidates[-1][0] == day or candidates[0][0] == candidates[-1][0]):
+            charge_day = candidates[-1][0]
+            same_day_rows = [charge_row for booked_day, charge_row in candidates if booked_day == charge_day]
+            # Same-day standalone charges share the same FX rate and dividend candidates.
+            if len(same_day_rows) > 1 and min(same_day_rows) < dividends.height:
+                continue
+            _, charge_row = candidates.pop()
+            reversed_rows.extend((row, charge_row))
+
+    if not reversed_rows:
+        return dividends, standalone
+
+    net_tax = [
+        pl.when(pl.col("_row").is_in(reversed_rows)).then(0.0).otherwise(pl.col(column)).alias(column)
+        for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
+    ]
+    if any(row < dividends.height for row in reversed_rows):
+        dividends = dividends.with_row_index("_row").with_columns(net_tax).drop("_row")
+    standalone = standalone.with_row_index("_row", offset=dividends.height).with_columns(net_tax).drop("_row")
+    return dividends, standalone
+
 
 def _load_tax_rule(entry: dict[str, object], identifier: str) -> SecurityTaxRule:
     try:
@@ -209,7 +270,7 @@ def _load_tax_rule(entry: dict[str, object], identifier: str) -> SecurityTaxRule
     fund_type: str | None = None
     if "fund_type" in entry:
         raw_fund_type = str(entry["fund_type"]).lower()
-        valid_fund_types = {"equity", "mixed", "real_estate", "other"}
+        valid_fund_types = TEILFREISTELLUNG_RATES
         if raw_fund_type not in valid_fund_types:
             raise ValueError(
                 f"Ungültige fund_type-Angabe für {identifier}: {raw_fund_type!r} "
@@ -326,7 +387,8 @@ def classify_embedded_withholding_taxes(
         isin_series = dataframe[columns.ISIN]
     else:
         isin_series = pl.Series([None] * dataframe.height, dtype=pl.String)
-    rules_df = rules.get_rules_for_isins(isin_series, columns.ISIN)
+    # Kosten can contain fees even when the ISIN identifies a German security.
+    rules_df = rules.get_rules_for_isins(isin_series, columns.ISIN, allow_domestic_fallback=False)
 
     # Join rules back to the dataframe. When the ISIN column exists in the
     # input, drop it from the rules to avoid a duplicate column; when it is
@@ -515,7 +577,7 @@ def classify_standalone_withholding_taxes(
     df_with_rules = df_with_rules.with_columns(
         # Domestic tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "domestic")
-        .then(pl.col("_raw_tax"))
+        .then(-pl.col(columns.NET_AMOUNT_EUR))
         .otherwise(0.0)
         .alias("_domestic_tax"),
         # Unclassified tax (foreign without gross income or no rule)

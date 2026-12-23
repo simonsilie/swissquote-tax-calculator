@@ -7,12 +7,12 @@ from pathlib import Path
 from loguru import logger
 
 from taxes import columns
+from taxes.elster_forms import KAP_LINES, line_label
 from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, export_summary
 from taxes.reporting import (
     export_details,
     format_amount,
     print_section,
-    print_stock_sale_tax_note,
 )
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
@@ -38,26 +38,38 @@ def parse_args() -> Namespace:
 def _print_cli_output(result: Result) -> None:
     rt = result
     wts = rt.withholding_tax_summary
+    kap = KAP_LINES.get(rt.tax_year)
     logger.info("1. Dividenden (Bruttoerträge vor Quellensteuer):")
     logger.info(
-        "   Anlage KAP (Zeile 18 - Inländische Kapitalerträge, deutsche Aktien): "
-        f"{format_amount(rt.dividends.total_domestic_shares, rt.config.round_amount)}"
+        f"   Anlage KAP ({line_label(kap.domestic_income if kap else None, 'Inländische Kapitalerträge ohne inländischen Steuerabzug')}): "
+        f"{format_amount(rt.dividends.total_domestic_shares_without_tax, rt.config.round_amount)}"
     )
+    if rt.dividends.total_domestic_shares_with_tax:
+        taxed_label = line_label(
+            kap.income_with_domestic_tax if kap else None, "Kapitalerträge mit inländischem Steuerabzug"
+        )
+        logger.info(
+            f"   Anlage KAP ({taxed_label}): "
+            f"{format_amount(rt.dividends.total_domestic_shares_with_tax, rt.config.round_amount)}"
+        )
+    if rt.dividends.total_domestic_shares_unresolved:
+        logger.info(
+            "   Dividenden mit ungeklärter Steuerzuordnung: "
+            f"{format_amount(rt.dividends.total_domestic_shares_unresolved, rt.config.round_amount)}"
+        )
     logger.info(
-        "   Anlage KAP (Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): "
+        "   Anlage KAP (Ausländische Dividenden): "
         f"{format_amount(rt.dividends.total_foreign_shares, rt.config.round_amount)}"
     )
     logger.info(
-        "   Anlage KAP-INV (Zeile 4 - Investmentfonds-/ETF-Ausschüttungen): "
+        "   Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): "
         f"{format_amount(rt.dividends.total_funds, rt.config.round_amount)}"
     )
-    zinsen_text = (
-        f"2. Anlage KAP (Zeile 19 - Ausländische Zinsen):   {format_amount(rt.interest.total, rt.config.round_amount)}"
-    )
+    zinsen_text = f"2. Anlage KAP (Ausländische Zinsen):   {format_amount(rt.interest.total, rt.config.round_amount)}"
     logger.info(zinsen_text)
     if columns.WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
         logger.info(
-            "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): "
+            f"3. Anlage KAP ({line_label(kap.foreign_tax if kap else None, 'Anrechenbare ausländische Steuern')}): "
             f"{format_amount(wts.foreign_creditable, rt.config.round_amount)}"
         )
         for country, amount in wts.foreign_creditable_by_country:
@@ -81,22 +93,32 @@ def _print_cli_output(result: Result) -> None:
             )
         logger.info("4. Anlage KAP (Steueranrechnung):")
         logger.info(
-            f"   Zeile 37 - Kapitalertragsteuer: {format_amount(wts.domestic_capital_gains_tax, rt.config.round_amount)}"
+            f"   {line_label(kap.capital_gains_tax if kap else None, 'Kapitalertragsteuer')}: {format_amount(wts.domestic_capital_gains_tax, rt.config.round_amount)}"
         )
         logger.info(
-            f"   Zeile 38 - Solidaritätszuschlag: {format_amount(wts.domestic_solidarity_surcharge, rt.config.round_amount)}"
+            f"   {line_label(kap.solidarity_surcharge if kap else None, 'Solidaritätszuschlag')}: {format_amount(wts.domestic_solidarity_surcharge, rt.config.round_amount)}"
         )
         logger.info(
             f"   Summe deutsche Kapitalertragsteuer einschließlich Soli: {format_amount(wts.domestic, rt.config.round_amount)}"
         )
         if wts.unclassified:
             logger.info(
-                "   Nicht in Zeile 41 (fehlende ISIN-Regel oder Bruttobetrag): "
+                "   Nicht klassifiziert (fehlende ISIN-Regel oder Bruttobetrag): "
                 f"{format_amount(wts.unclassified, rt.config.round_amount)}"
             )
     stock_sales_text = f"5. Realisierte Gewinne/Verluste aus Aktienverkäufen: {format_amount(rt.stock_sales.total, rt.config.round_amount)}"
     logger.info(stock_sales_text)
-    print_stock_sale_tax_note(rt.stock_sales.transactions, columns.GAIN_LOSS_EUR, rt.config.round_amount)
+    if rt.stock_sales.transactions.is_empty():
+        logger.info("   Anlage KAP: Keine Eintragung für Aktienverkäufe (keine Verkaufstransaktionen).")
+
+    gain_label = line_label(kap.stock_gains if kap else None, "Aktiengewinne")
+    loss_label = line_label(kap.stock_losses if kap else None, "Aktienverluste")
+    if rt.stock_sales.gains:
+        logger.info(f"   {gain_label}: {format_amount(rt.stock_sales.gains, rt.config.round_amount)}")
+    if rt.stock_sales.losses:
+        logger.info(f"   {loss_label}: {format_amount(abs(rt.stock_sales.losses), rt.config.round_amount)}")
+    foreign_label = line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge")
+    logger.info(f"Anlage KAP ({foreign_label}): {format_amount(rt.foreign_capital_income, rt.config.round_amount)}")
 
 
 def _print_cli_details(result: Result) -> None:

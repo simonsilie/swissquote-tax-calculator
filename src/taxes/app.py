@@ -13,7 +13,7 @@ from taxes.presenter import (
     build_details_view,
     build_results_view,
     calculate,
-    export_summary,
+    summary_downloads,
 )
 
 
@@ -56,6 +56,8 @@ def _display_results(view: ResultsView) -> None:
 
     st.subheader("5. Realisierte Gewinne/Verluste aus Aktienverkäufen (FIFO)")
     _metric_row(view.stock_metrics)
+    st.subheader("Anlage KAP - Ausländische Kapitalerträge insgesamt")
+    _metric_row((view.foreign_income_metric,))
 
 
 def _display_details(view: DetailsView) -> None:
@@ -71,21 +73,19 @@ def _display_details(view: DetailsView) -> None:
 
 
 def _show_downloads(result: Result) -> None:
-    md_path = export_summary(result, Path("./output"))
+    markdown_data, pdf_data = summary_downloads(result)
     st.download_button(
         label="ELSTER Summary (Markdown) herunterladen",
-        data=md_path.read_text(encoding="utf-8"),
+        data=markdown_data,
         file_name="tax_summary_elster.md",
         mime="text/markdown",
     )
-    pdf_path = md_path.with_suffix(".pdf")
-    if pdf_path.exists():
-        st.download_button(
-            label="ELSTER Summary (PDF) herunterladen",
-            data=pdf_path.read_bytes(),
-            file_name="tax_summary_elster.pdf",
-            mime="application/pdf",
-        )
+    st.download_button(
+        label="ELSTER Summary (PDF) herunterladen",
+        data=pdf_data,
+        file_name="tax_summary_elster.pdf",
+        mime="application/pdf",
+    )
 
 
 def main() -> None:

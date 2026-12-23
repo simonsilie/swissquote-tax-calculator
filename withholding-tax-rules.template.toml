@@ -1,8 +1,8 @@
 # Copy this file to withholding-tax-rules.toml.
 #
 # Default rule logic (no configuration required):
-# - ISINs starting with DE are treated as domestic German capital gains tax (max_creditable_rate = 0.0).
-# - All other ISIN prefixes default to foreign withholding tax with max_creditable_rate = 0.15.
+# - Separate tax bookings for DE ISINs default to German capital gains tax.
+# - Amounts in Kosten require an explicit rule for tax classification.
 #
 # Use [[country]] entries to override defaults for an entire ISIN prefix (e.g. France or UK),
 # and [[security]] entries to override rules for individual securities (e.g. an ETF).
@@ -14,8 +14,9 @@
 # instrument values (optional, default "share"):
 # - share: Ordinary share dividend reported in Anlage KAP.
 # - fund: Investment fund / ETF distribution reported in Anlage KAP-INV.
+#   Set fund_type to equity, mixed, real_estate, foreign_real_estate, or other.
 
-# German domestic tax default is already built-in:
+# German ISIN prefix rule (enable if Kosten contains German withholding tax):
 # [[country]]
 # isin_prefix = "DE"
 # source_country = "DE"

@@ -21,7 +21,7 @@ def test_integration_realized_stock_sales_use_fifo_cost_basis() -> None:
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "Realisierte Gewinne/Verluste aus Aktienverkäufen: 250.00 EUR" in result.stdout
-    assert "Aktiengewinne (separates Formularfeld): 250.00 EUR" in result.stdout
+    assert "Zeile 20 - Aktiengewinne: 250.00 EUR" in result.stdout
 
 
 def test_integration_partial_sales_do_not_reuse_consumed_lot_costs() -> None:

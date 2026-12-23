@@ -1,3 +1,7 @@
+from dataclasses import replace
+
+import pytest
+
 from taxes.presenter import Metric, build_details_view, build_results_view
 from tests.result_helpers import sample_result
 
@@ -12,14 +16,14 @@ def test_results_view_formats_the_summary_sections() -> None:
     # Assert
     assert view.tax_year == 2025
     assert [(metric.label, metric.value) for metric in view.dividend_metrics] == [
-        ("Anlage KAP Zeile 18 - Inländisch", "0.00 EUR"),
-        ("Anlage KAP Zeile 19 - Ausländisch", "50.00 EUR"),
-        ("Anlage KAP-INV Zeile 4 - Fonds/ETFs", "0.00 EUR"),
+        ("Zeile 18 - Inländisch ohne Steuerabzug", "0.00 EUR"),
+        ("Ausländische Dividenden", "50.00 EUR"),
+        ("Anlage KAP-INV - Fonds/ETFs", "0.00 EUR"),
     ]
-    assert (view.interest_metric.label, view.interest_metric.value) == ("Zeile 19", "0.00 EUR")
+    assert (view.interest_metric.label, view.interest_metric.value) == ("Ausländische Zinsen", "0.00 EUR")
     assert [(metric.label, metric.value) for metric in view.stock_metrics] == [
-        ("Aktiengewinne", "0.00 EUR"),
-        ("Aktienverluste", "0.00 EUR"),
+        ("Zeile 20 - Aktiengewinne", "0.00 EUR"),
+        ("Zeile 23 - Aktienverluste", "0.00 EUR"),
         ("Summe", "0.00 EUR"),
     ]
 
@@ -33,7 +37,10 @@ def test_results_view_formats_the_withholding_tax_sections() -> None:
 
     # Assert
     assert withholding is not None
-    assert (withholding.creditable_metric.label, withholding.creditable_metric.value) == ("Zeile 41", "7.50 EUR")
+    assert (withholding.creditable_metric.label, withholding.creditable_metric.value) == (
+        "Zeile 41 - Anrechenbare ausländische Quellensteuer",
+        "7.50 EUR",
+    )
     assert withholding.country_breakdown == (("US", "7.50 EUR"),)
     assert [(metric.label, metric.value) for metric in withholding.split_metrics] == [
         ("Davon Dividenden", "7.50 EUR"),
@@ -137,3 +144,16 @@ def test_metric_is_a_plain_value_object() -> None:
     # Assert
     assert metric.label == "Zeile 19"
     assert metric.value == "10.00 EUR"
+
+
+@pytest.mark.parametrize(
+    ("year", "income_prefix", "tax_prefix"), [(2026, "Zeile 16 - ", "Zeile 43 - "), (2024, "", "")]
+)
+def test_results_view_uses_only_verified_lines(year: int, income_prefix: str, tax_prefix: str) -> None:
+    result = replace(sample_result(), tax_year=year)
+
+    view = build_results_view(result)
+
+    assert view.foreign_income_metric == Metric(income_prefix + "Ausländische Kapitalerträge", "50.00 EUR")
+    assert view.withholding_tax is not None
+    assert view.withholding_tax.creditable_metric.label == tax_prefix + "Anrechenbare ausländische Quellensteuer"

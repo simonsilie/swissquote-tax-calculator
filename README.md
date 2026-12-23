@@ -76,7 +76,7 @@ uv run swissquote-tax-app
 
 Die Anwendung öffnet sich unter `http://localhost:8501`. In der Seitenleiste können Steuerjahr und Rundung konfiguriert werden. Nach dem Hochladen der CSV-Datei und einem Klick auf **Auswertung starten** werden die Ergebnisse in übersichtlichen Metriken dargestellt:
 
-- Dividenden nach Formularen (Anlage KAP Zeile 18/19, KAP-INV Zeile 4)
+- Dividenden nach Formularen (Anlage KAP und KAP-INV)
 - Ausländische Zinsen
 - Anrechenbare Quellensteuer mit Aufteilung nach Ländern
 - Deutsche Kapitalertragsteuer und Solidaritätszuschlag
@@ -105,7 +105,7 @@ Transaktionstypen, Trennzeichen und Encoding sind fest vorgegeben.
 
 Die Spalte `Kosten` im Swissquote-Standardexport kann ausländische Quellensteuer, deutsche
 Kapitalertragsteuer oder andere Kosten enthalten. Damit nur tatsächlich anrechenbare ausländische
-Quellensteuer in Anlage KAP Zeile 41 erscheint, wird sie in einer lokalen TOML-Datei klassifiziert.
+Quellensteuer in Anlage KAP berücksichtigt wird, wird sie in einer lokalen TOML-Datei klassifiziert.
 
 ```bash
 cp withholding-tax-rules.template.toml withholding-tax-rules.toml
@@ -122,7 +122,7 @@ enthalten den Quellenstaat, die Abzugsart und den maximal anrechenbaren Anteil d
 `Bruttodividende × max_creditable_rate`. Übersteigende ausländische Steuer sowie nicht klassifizierte
 Beträge werden separat ausgegeben. Als `domestic` klassifizierte Abzüge werden separat als
 anrechenbare deutsche Kapitalertragsteuer (Anlage KAP 2025, Zeile 37) und anrechenbarer
-Solidaritätszuschlag (Zeile 38) ausgewiesen; sie gehören nicht in Zeile 41. Die Aufteilung erfolgt
+Solidaritätszuschlag (Zeile 38) ausgewiesen. Für 2026 sind es die Zeilen 39 und 40. Die Aufteilung erfolgt
 im Verhältnis von Kapitalertragsteuer und Soli und setzt voraus, dass der Abzug keine Kirchensteuer
 enthält. Die Regelwerte müssen gegen Steuerbescheinigung und aktuelles DBA geprüft werden.
 Das ISIN-Präfix ist nur ein sinnvoller Standardwert: Bei ETFs, international vergebenen ISINs wie `XS...`
@@ -131,17 +131,23 @@ und abweichender Besteuerung ist eine konkrete `[[security]]`-Ausnahme erforderl
 Mit dem optionalen Feld `instrument` wird zwischen Formularen unterschieden: `instrument = "fund"`
 weist die Ausschüttung der **Anlage KAP-INV** zu (Investmentfonds/ETFs), der Standard `"share"`
 ordnet die Dividende der **Anlage KAP** zu (Einzelaktien). Ohne passende Regel gilt `share`; ETFs
-müssen daher per `[[security]]`-Regel mit `instrument = "fund"` markiert werden.
+müssen daher per `[[security]]`-Regel mit `instrument = "fund"` markiert werden. Fehlt `fund_type`,
+erscheint die Bruttoausschüttung mit ungeklärter Fondsart ohne Formularzeile und Teilfreistellung.
 
-Einzelaktien werden zusätzlich nach Quellenstaat getrennt: deutsche Aktien (`source_country = "DE"`
-bzw. ISIN-Präfix `DE`) erscheinen als inländische Kapitalerträge in **Anlage KAP Zeile 18**, alle
-übrigen Aktien als ausländische Kapitalerträge in **Anlage KAP Zeile 19**. Die Zeilennummern beziehen
-sich auf die Anlage KAP 2025 und sind vor Abgabe am ELSTER-Formular des Steuerjahres zu prüfen.
+Dividenden deutscher Aktien mit inländischem Steuerabzug erscheinen in **Anlage KAP Zeile 7**.
+Ohne diesen Abzug werden deutsche Dividenden 2025 in Zeile 18 und 2026 in Zeile 15 ausgewiesen.
+Ausländische Dividenden fließen 2025 in Zeile 19 und 2026 in Zeile 16 ein.
 
-Ohne Regeldatei oder ohne passende ISIN-Regel wird kein Betrag aus `Kosten` automatisch in Zeile 41
-aufgenommen. Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)
-werden ebenfalls klassifiziert: Inländische Abzüge werden als Kapitalertragsteuer/Soli ausgewiesen,
-ausländische Abzüge ohne zugehörigen Bruttobetrag erscheinen als nicht klassifiziert.
+Beträge aus `Kosten` bleiben ohne passende Regel auch bei deutschen ISINs steuerlich ungeklärt.
+Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)
+werden ebenfalls klassifiziert. Inländische Abzüge werden als Kapitalertragsteuer und Soli ausgewiesen.
+Steuererstattungen mindern die Summe der inländischen Abzüge. Ein eindeutig zuordenbares Vollstorno
+gleicht den Abzug in der Buchungswährung aus, auch wenn der Abzug in `Kosten` steht und die Tageskurse
+der Buchungen abweichen.
+Eine separate inländische Steuerbelastung zählt für Zeile 7 zur Dividende derselben ISIN am selben
+Kalendertag, sofern die Zuordnung eindeutig ist. Gibt es im Steuerjahr nur eine Dividende zur ISIN,
+kann der Buchungstag abweichen. Bei mehrdeutiger Zuordnung weist der Bericht die betroffenen
+Dividenden als ungeklärt ohne Formularzeile aus. Ausländische Abzüge ohne zugehörigen Bruttobetrag bleiben ungeklärt.
 
 ### Wechselkurse
 
@@ -182,19 +188,22 @@ Bei einer Swissquote-Transaktion ohne deutschen Kapitalertragsteuerabzug gehöre
 - Das Nettoergebnis aus den Verkäufen ist bei den Kapitalerträgen ohne inländischen Steuerabzug zu berücksichtigen.
 - Aktiengewinne und Aktienverluste werden separat ausgewiesen, da Aktienverluste nur mit Gewinnen aus Aktienveräußerungen verrechnet werden dürfen.
 
-Für das Steuerjahr 2025 entsprechen die Formularfelder der Anlage KAP üblicherweise: Zeile 7 für Kapitalerträge ohne inländischen Steuerabzug, Zeile 8 für darin enthaltene Aktienveräußerungsgewinne und Zeile 12 für darin enthaltene Aktienveräußerungsverluste. Zeilennummern und Feldbezeichnungen können sich ändern; vor Abgabe ist das Formular des jeweiligen Steuerjahrs in ELSTER zu prüfen.
+Die ausländischen Kapitalerträge enthalten auch Aktiengewinne und -verluste. Für 2025 stehen die Gesamtsumme, die darin enthaltenen Aktiengewinne und die Aktienverluste in den Zeilen 19, 20 und 23. Für 2026 sind es die Zeilen 16, 17 und 19. Für andere Jahre gibt die Anwendung Beträge ohne Formularzeilen aus.
 
 ### Quellensteuer
 
-Im Swissquote-Standardexport wird die einbehaltene Quellensteuer in der Spalte `Kosten` geführt; diese verwendet das Skript standardmäßig. Der Betrag wird mit demselben Tages- oder Jahreskurs wie der zugehörige Ertrag in EUR umgerechnet. Negative Abzüge im CSV-Export werden als positiver Betrag ausgewiesen. Die Anrechnung in Anlage KAP Zeile 41 erfolgt jedoch nur mit einer passenden ISIN-Regel aus `withholding-tax-rules.toml`.
+Im Swissquote-Standardexport wird die einbehaltene Quellensteuer in der Spalte `Kosten` geführt; diese verwendet das Skript standardmäßig. Der Betrag wird mit demselben Tages- oder Jahreskurs wie der zugehörige Ertrag in EUR umgerechnet. Negative Abzüge im CSV-Export werden als positiver Betrag ausgewiesen. Die Anrechnung in Anlage KAP (Zeile 41 für 2025, Zeile 43 für 2026) erfolgt jedoch nur mit einer passenden ISIN-Regel aus `withholding-tax-rules.toml`.
 
 Die ausgewiesenen Dividenden- und Zinserträge sind **Bruttobeträge** vor Quellensteuerabzug: Das Skript rechnet die einbehaltene Steuer aus `Kosten` wieder auf den Nettobetrag auf (`Bruttobetrag_EUR = Nettobetrag_EUR + Quellensteuer_EUR`), da für die deutsche Steuererklärung der Bruttoertrag anzugeben und die Steuer separat anzurechnen ist.
 
-- Quellensteuer auf Dividenden und Zinsen zusammen für Anlage KAP Zeile 41
+- Quellensteuer auf Dividenden und Zinsen zusammen für Anlage KAP
 
 Die endgültige Anrechenbarkeit und die Felder des aktuellen ELSTER-Formulars sind vor Abgabe zu prüfen.
 
 ## Validierungen
+
+Mit `--tax-year` prüft das Skript die Datumsangaben aller Zeilen und validiert Beträge,
+Stückzahlen und Währungen für das gewählte Jahr und die Vorjahre.
 
 Das Skript prüft automatisch:
 

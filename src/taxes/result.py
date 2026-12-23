@@ -32,6 +32,12 @@ class DividendSummary:
     total_foreign_shares: float
     total_funds: float
     tax_summary: WithholdingTaxSummary
+    total_domestic_shares_with_tax: float = 0.0
+    total_domestic_shares_unresolved: float = 0.0
+
+    @property
+    def total_domestic_shares_without_tax(self) -> float:
+        return self.total_domestic_shares - self.total_domestic_shares_with_tax - self.total_domestic_shares_unresolved
 
 
 @dataclass(frozen=True)
@@ -73,3 +79,7 @@ class Result:
     withholding_tax_transactions: pl.DataFrame
     standalone_tax_summary: WithholdingTaxSummary
     withholding_tax_summary: WithholdingTaxSummary
+
+    @property
+    def foreign_capital_income(self) -> float:
+        return self.dividends.total_foreign_shares + self.interest.total + self.stock_sales.total

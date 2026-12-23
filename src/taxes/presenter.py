@@ -12,11 +12,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import polars as pl
 
 from taxes import columns
 from taxes.elster_export import export_elster_mapping
+from taxes.elster_forms import KAP_LINES, line_label
 from taxes.reporting import format_amount
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
@@ -32,6 +34,7 @@ __all__ = [
     "build_results_view",
     "calculate",
     "export_summary",
+    "summary_downloads",
 ]
 
 DETAIL_COLUMNS: tuple[str, ...] = (
@@ -90,6 +93,7 @@ class ResultsView:
     tax_year: int
     dividend_metrics: tuple[Metric, ...]
     interest_metric: Metric
+    foreign_income_metric: Metric
     withholding_tax: WithholdingTaxView | None
     stock_metrics: tuple[Metric, ...]
 
@@ -122,11 +126,15 @@ def build_results_view(result: Result) -> ResultsView:
     def fmt(value: float) -> str:
         return format_amount(value, result.config.round_amount)
 
+    kap = KAP_LINES.get(result.tax_year)
     withholding_tax: WithholdingTaxView | None = None
     if columns.WITHHOLDING_TAX_EUR in result.df.columns or not result.withholding_tax_transactions.is_empty():
         summary = result.withholding_tax_summary
         withholding_tax = WithholdingTaxView(
-            creditable_metric=Metric("Zeile 41", fmt(summary.foreign_creditable)),
+            creditable_metric=Metric(
+                line_label(kap.foreign_tax if kap else None, "Anrechenbare ausländische Quellensteuer"),
+                fmt(summary.foreign_creditable),
+            ),
             country_breakdown=tuple(
                 (country, fmt(amount)) for country, amount in summary.foreign_creditable_by_country
             ),
@@ -143,8 +151,14 @@ def build_results_view(result: Result) -> ResultsView:
                 else None
             ),
             credit_metrics=(
-                Metric("Zeile 37 - Kapitalertragsteuer", fmt(summary.domestic_capital_gains_tax)),
-                Metric("Zeile 38 - Soli", fmt(summary.domestic_solidarity_surcharge)),
+                Metric(
+                    line_label(kap.capital_gains_tax if kap else None, "Kapitalertragsteuer"),
+                    fmt(summary.domestic_capital_gains_tax),
+                ),
+                Metric(
+                    line_label(kap.solidarity_surcharge if kap else None, "Soli"),
+                    fmt(summary.domestic_solidarity_surcharge),
+                ),
                 Metric("Summe dt. KapSt + Soli", fmt(summary.domestic)),
             ),
             unclassified_note=(
@@ -152,18 +166,47 @@ def build_results_view(result: Result) -> ResultsView:
             ),
         )
 
+    dividend_metrics = [
+        Metric(
+            line_label(kap.domestic_income if kap else None, "Inländisch ohne Steuerabzug"),
+            fmt(result.dividends.total_domestic_shares_without_tax),
+        ),
+    ]
+    if result.dividends.total_domestic_shares_with_tax:
+        dividend_metrics.append(
+            Metric(
+                line_label(kap.income_with_domestic_tax if kap else None, "Mit inländischem Steuerabzug"),
+                fmt(result.dividends.total_domestic_shares_with_tax),
+            ),
+        )
+    if result.dividends.total_domestic_shares_unresolved:
+        dividend_metrics.append(
+            Metric(
+                "Dividenden mit ungeklärter Steuerzuordnung",
+                fmt(result.dividends.total_domestic_shares_unresolved),
+            ),
+        )
+    dividend_metrics.extend(
+        [
+            Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
+            Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
+        ]
+    )
+
     return ResultsView(
         tax_year=result.tax_year,
-        dividend_metrics=(
-            Metric("Anlage KAP Zeile 18 - Inländisch", fmt(result.dividends.total_domestic_shares)),
-            Metric("Anlage KAP Zeile 19 - Ausländisch", fmt(result.dividends.total_foreign_shares)),
-            Metric("Anlage KAP-INV Zeile 4 - Fonds/ETFs", fmt(result.dividends.total_funds)),
+        dividend_metrics=tuple(dividend_metrics),
+        interest_metric=Metric("Ausländische Zinsen", fmt(result.interest.total)),
+        foreign_income_metric=Metric(
+            line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge"),
+            fmt(result.foreign_capital_income),
         ),
-        interest_metric=Metric("Zeile 19", fmt(result.interest.total)),
         withholding_tax=withholding_tax,
         stock_metrics=(
-            Metric("Aktiengewinne", fmt(result.stock_sales.gains)),
-            Metric("Aktienverluste", fmt(result.stock_sales.losses)),
+            Metric(line_label(kap.stock_gains if kap else None, "Aktiengewinne"), fmt(result.stock_sales.gains)),
+            Metric(
+                line_label(kap.stock_losses if kap else None, "Aktienverluste"), fmt(abs(result.stock_sales.losses))
+            ),
             Metric("Summe", fmt(result.stock_sales.total)),
         ),
     )
@@ -231,6 +274,8 @@ def export_summary(
         output_dir=output_dir,
         tax_year=result.tax_year,
         total_domestic_share_dividends=result.dividends.total_domestic_shares,
+        total_domestic_share_dividends_with_tax=result.dividends.total_domestic_shares_with_tax,
+        total_domestic_share_dividends_unresolved=result.dividends.total_domestic_shares_unresolved,
         total_foreign_share_dividends=result.dividends.total_foreign_shares,
         total_interest=result.interest.total,
         total_fund_dividends=result.dividends.total_funds,
@@ -241,3 +286,11 @@ def export_summary(
         round_amount=result.config.round_amount,
         pdf_renderer=pdf_renderer,
     )
+
+
+def summary_downloads(
+    result: Result, *, pdf_renderer: Callable[[str, Path], None] | None = None
+) -> tuple[bytes, bytes]:
+    with TemporaryDirectory() as directory:
+        md_path = export_summary(result, Path(directory), pdf_renderer=pdf_renderer)
+        return md_path.read_bytes(), md_path.with_suffix(".pdf").read_bytes()
