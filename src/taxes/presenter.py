@@ -15,6 +15,7 @@ from pathlib import Path
 
 import polars as pl
 
+from taxes import columns
 from taxes.elster_export import export_elster_mapping
 from taxes.reporting import format_amount
 from taxes.result import Result
@@ -33,22 +34,31 @@ __all__ = [
     "export_summary",
 ]
 
-# Computed columns shown in the detail tabs in addition to the configured
-# input columns; the first three describe stock sales instead of income.
-_DETAIL_COLUMNS: tuple[str, ...] = (
-    "Formular",
-    "Quellenstaat",
-    "Steuerbehandlung",
-    "Anrechenbare_Quellensteuer_EUR",
-    "Nicht_anrechenbare_Quellensteuer_EUR",
-    "Inlaendische_Kapitalertragsteuer_EUR",
-    "Solidaritaetszuschlag_EUR",
-    "Nicht_klassifizierte_Steuer_EUR",
+DETAIL_COLUMNS: tuple[str, ...] = (
+    columns.DATE,
+    columns.NAME,
+    columns.NET_AMOUNT,
+    columns.CURRENCY,
+    columns.NET_AMOUNT_EUR,
+    columns.GROSS_AMOUNT_EUR,
+    columns.WITHHOLDING_TAX,
+    columns.WITHHOLDING_TAX_EUR,
+    columns.FORM,
+    columns.SOURCE_COUNTRY,
+    columns.TAX_TREATMENT,
+    columns.CREDITABLE_TAX_EUR,
+    columns.EXCESS_TAX_EUR,
+    columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR,
+    columns.SOLIDARITY_SURCHARGE_EUR,
+    columns.UNCLASSIFIED_TAX_EUR,
 )
-_SALE_COLUMNS: tuple[str, ...] = (
-    "Verkaufserloes_EUR",
-    "Anschaffungskosten_EUR",
-    "Gewinn_Verlust_EUR",
+SALE_COLUMNS: tuple[str, ...] = (
+    columns.DATE,
+    columns.ISIN,
+    columns.QUANTITY,
+    columns.SALE_PROCEEDS_EUR,
+    columns.ACQUISITION_COST_EUR,
+    columns.GAIN_LOSS_EUR,
 )
 
 
@@ -113,7 +123,7 @@ def build_results_view(result: Result) -> ResultsView:
         return format_amount(value, result.config.round_amount)
 
     withholding_tax: WithholdingTaxView | None = None
-    if result.config.col_withholding_tax_eur in result.df.columns or not result.withholding_tax_transactions.is_empty():
+    if columns.WITHHOLDING_TAX_EUR in result.df.columns or not result.withholding_tax_transactions.is_empty():
         summary = result.withholding_tax_summary
         withholding_tax = WithholdingTaxView(
             creditable_metric=Metric("Zeile 41", fmt(summary.foreign_creditable)),
@@ -159,26 +169,6 @@ def build_results_view(result: Result) -> ResultsView:
     )
 
 
-def _detail_columns(result: Result) -> tuple[str, ...]:
-    config = result.config
-    return (
-        config.col_date,
-        config.col_name,
-        config.col_amount,
-        config.col_currency,
-        config.col_eur,
-        config.col_gross_eur,
-        config.col_withholding_tax,
-        config.col_withholding_tax_eur,
-        *_DETAIL_COLUMNS,
-    )
-
-
-def _sale_columns(result: Result) -> tuple[str, ...]:
-    config = result.config
-    return (config.col_date, config.col_isin, config.col_quantity, *_SALE_COLUMNS)
-
-
 def _detail_tab(
     result: Result,
     title: str,
@@ -196,35 +186,34 @@ def _detail_tab(
 
 def build_details_view(result: Result) -> DetailsView:
     """Map the transaction frames onto the four detail tabs."""
-    detail_columns = _detail_columns(result)
     return DetailsView(
         tabs=(
             _detail_tab(
                 result,
                 "Dividenden",
                 result.dividends.transactions,
-                detail_columns,
-                result.config.col_gross_eur,
+                DETAIL_COLUMNS,
+                columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Zinsen",
                 result.interest.transactions,
-                detail_columns,
-                result.config.col_gross_eur,
+                DETAIL_COLUMNS,
+                columns.GROSS_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Quellensteuer-Buchungen",
                 result.withholding_tax_transactions,
-                detail_columns,
-                result.config.col_eur,
+                DETAIL_COLUMNS,
+                columns.NET_AMOUNT_EUR,
             ),
             _detail_tab(
                 result,
                 "Aktienverkäufe",
                 result.stock_sales.transactions,
-                _sale_columns(result),
+                SALE_COLUMNS,
                 None,
             ),
         )
@@ -237,7 +226,7 @@ def export_summary(
     *,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
-    """Generate the ELSTER mapping files for the download buttons."""
+    """Generate the ELSTER mapping files."""
     return export_elster_mapping(
         output_dir=output_dir,
         tax_year=result.tax_year,

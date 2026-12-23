@@ -1,18 +1,17 @@
 import polars as pl
 
+from taxes import columns
 from taxes.fx_rates import FXRateFetcher
 
 
 def apply_fx_rates_daily(
     dataframe: pl.DataFrame,
     fetcher: FXRateFetcher,
-    date_col: str,
-    currency_col: str,
     amount_col: str,
     eur_col: str,
 ) -> pl.DataFrame:
     """Apply per-transaction daily exchange rates to convert amounts to EUR."""
-    unique_pairs = dataframe.select(pl.col(date_col), pl.col(currency_col)).unique()
+    unique_pairs = dataframe.select(pl.col(columns.DATE), pl.col(columns.CURRENCY)).unique()
     rates: dict[tuple[str, str], float] = {}
     for row in unique_pairs.iter_rows():
         dt, currency = row
@@ -23,8 +22,8 @@ def apply_fx_rates_daily(
     rate_df = pl.DataFrame(rate_rows)
 
     dataframe = dataframe.with_columns(
-        pl.col(date_col).cast(pl.Date).cast(pl.String).alias("_fx_date"),
-        pl.col(currency_col).alias("_fx_currency"),
+        pl.col(columns.DATE).cast(pl.Date).cast(pl.String).alias("_fx_date"),
+        pl.col(columns.CURRENCY).alias("_fx_currency"),
     )
     dataframe = dataframe.join(rate_df, on=["_fx_date", "_fx_currency"], how="left")
     dataframe = dataframe.with_columns(

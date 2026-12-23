@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import polars as pl
 from loguru import logger
 
@@ -9,7 +11,9 @@ def format_amount(value: float, round_amount: bool) -> str:
     return f"{value:.2f} EUR"
 
 
-def print_section(title: str, dataframe: pl.DataFrame, columns: list[str], amount_col: str, round_amount: bool) -> None:
+def print_section(
+    title: str, dataframe: pl.DataFrame, columns: tuple[str, ...], amount_col: str, round_amount: bool
+) -> None:
     """Print transaction details and their total in a titled section."""
     logger.info(f"\n--- {title} ---")
     if dataframe.is_empty():
@@ -48,8 +52,7 @@ def export_details(
     dividends: pl.DataFrame,
     interest: pl.DataFrame,
     stock_sales: pl.DataFrame,
-    path: str,
-    separator: str,
+    path: Path,
 ) -> None:
     """Export all reported tax details to a CSV file."""
     output_dataframe = pl.concat(
@@ -60,4 +63,4 @@ def export_details(
         ],
         how="diagonal",
     )
-    output_dataframe.write_csv(path, separator=separator)
+    output_dataframe.write_csv(path, separator=";")

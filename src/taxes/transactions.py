@@ -1,9 +1,9 @@
-import sys
 from pathlib import Path
 
 import polars as pl
 from loguru import logger
 
+from taxes import columns
 from taxes.fx_rates import FALLBACK_FX_RATES
 
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
@@ -32,35 +32,33 @@ def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
     return "\n".join(lines)
 
 
-def load_csv(
-    path: Path,
-    encoding: str,
-    separator: str,
-    date_col: str,
-    amount_col: str,
-    withholding_tax_col: str,
-) -> pl.DataFrame:
-    """Load a Swissquote CSV and strictly validate its date and amount columns."""
+def load_csv(path: Path) -> pl.DataFrame:
     try:
         dataframe = pl.read_csv(
             path,
-            encoding=encoding,
-            separator=separator,
+            encoding="latin1",
+            separator=";",
             try_parse_dates=True,
-            schema_overrides={date_col: pl.String},
+            schema_overrides={columns.DATE: pl.String},
         )
-    except FileNotFoundError:
-        sys.exit(f"Fehler: Datei '{path}' nicht gefunden")
+    except FileNotFoundError as error:
+        raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
     except (ValueError, OSError) as error:
         logger.error(f"Failed to read CSV '{path}': {error}")
-        sys.exit(f"Fehler beim Einlesen der CSV: {error}")
+        raise ValueError(f"Fehler beim Einlesen der CSV: {error}") from error
 
-    if date_col not in dataframe.columns:
-        sys.exit(f"Fehler: Spalte '{date_col}' nicht gefunden")
+    if columns.DATE not in dataframe.columns:
+        raise ValueError(f"Fehler: Spalte '{columns.DATE}' nicht gefunden")
 
-    dataframe = _validate_and_parse_dates(dataframe, date_col)
-    dataframe = _parse_numeric_column(dataframe, amount_col)
-    dataframe = _parse_numeric_column(dataframe, withholding_tax_col)
+    required = [columns.TRANSACTION_TYPE, columns.CURRENCY, columns.NET_AMOUNT]
+    missing = [column for column in required if column not in dataframe.columns]
+    if missing:
+        raise ValueError(f"Fehler: Fehlende Spalten in CSV: {missing}")
+
+    dataframe = _validate_and_parse_dates(dataframe, columns.DATE)
+    dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT)
+    dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX)
+    validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
     return dataframe
 
@@ -75,7 +73,7 @@ def _validate_and_parse_dates(dataframe: pl.DataFrame, date_col: str) -> pl.Data
         raw_values = dataframe.filter(invalid_mask).get_column(date_col).head(_ROW_NUMBER_LIMIT).to_list()
         total = int(invalid_mask.sum())
         entries = list(zip(_row_numbers(dataframe, invalid_mask, limit=_ROW_NUMBER_LIMIT), raw_values, strict=True))
-        sys.exit(
+        raise ValueError(
             f"Fehler: Ungültige Datumsformate in Spalte '{date_col}' "
             f"(erwartet '{DATE_FORMAT}', {total} betroffene Zeilen):\n"
             f"{_format_numbered_rows(entries, total)}"
@@ -120,7 +118,7 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str) -> pl.DataFrame:
         raw_values = dataframe.filter(invalid_mask).get_column(column).head(_ROW_NUMBER_LIMIT).to_list()
         total = int(invalid_mask.sum())
         entries = list(zip(_row_numbers(dataframe, invalid_mask, limit=_ROW_NUMBER_LIMIT), raw_values, strict=True))
-        sys.exit(
+        raise ValueError(
             f"Fehler: Ungültige Zahlenformate in Spalte '{column}' "
             f"({total} betroffene Zeilen):\n{_format_numbered_rows(entries, total)}"
         )
@@ -128,19 +126,19 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str) -> pl.DataFrame:
     return candidate
 
 
-def detect_tax_year(dataframe: pl.DataFrame, date_col: str, requested_year: int | None = None) -> int:
+def detect_tax_year(dataframe: pl.DataFrame, requested_year: int | None = None) -> int:
     """Detect the tax year, or select one explicitly for a historical CSV."""
-    years = dataframe[date_col].dt.year().drop_nulls().unique()
+    years = dataframe[columns.DATE].dt.year().drop_nulls().unique()
     if len(years) == 0:
-        sys.exit("Fehler: Keine gültigen Daten in Datumsspalte")
+        raise ValueError("Fehler: Keine gültigen Daten in Datumsspalte")
     years_list = sorted(years.to_list())
     if requested_year is not None:
         if requested_year not in years_list:
-            sys.exit(f"Fehler: Steuerjahr {requested_year} ist nicht in der CSV enthalten")
+            raise ValueError(f"Fehler: Steuerjahr {requested_year} ist nicht in der CSV enthalten")
         return requested_year
     if len(years) > 1:
         years_str = ", ".join(map(str, years_list))
-        sys.exit(
+        raise ValueError(
             f"Fehler: Transaktionen aus mehreren Jahren gefunden: {years_str}. "
             "Bitte --tax-year für das auszuwertende Jahr angeben."
         )
@@ -166,4 +164,4 @@ def validate_data(dataframe: pl.DataFrame, amount_col: str, currency_col: str, t
         issues.append(f"Unbekannte Währungen (kein FX-Kurs): {sorted(unknown_currencies)}")
 
     if issues:
-        sys.exit("Validierungsfehler:\n  - " + "\n  - ".join(issues))
+        raise ValueError("Validierungsfehler:\n  - " + "\n  - ".join(issues))

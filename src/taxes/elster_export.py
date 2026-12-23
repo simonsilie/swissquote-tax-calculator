@@ -5,6 +5,7 @@ import markdown
 import polars as pl
 from loguru import logger
 
+from taxes import columns
 from taxes.withholding_tax import TEILFREISTELLUNG_RATES, WithholdingTaxSummary
 
 FUND_TYPE_LABELS: dict[str, str] = {
@@ -159,16 +160,16 @@ def _generate_markdown(
         ]
     )
 
-    fund_dividends_data = fund_dividends.filter(pl.col("Formular") == "Anlage KAP-INV")
+    fund_dividends_data = fund_dividends.filter(pl.col(columns.FORM) == "Anlage KAP-INV")
     if not fund_dividends_data.is_empty():
         lines.append("### Aufteilung nach Fondsart (Teilfreistellung)")
         lines.append("")
 
         fund_totals: dict[str, float] = {}
         for row in fund_dividends_data.iter_rows(named=True):
-            ft = row.get("Fundart")
+            ft = row.get(columns.FUND_TYPE)
             key = str(ft) if ft is not None else "other"
-            gross = float(row.get("Bruttobetrag_EUR") or 0.0)
+            gross = float(row.get(columns.GROSS_AMOUNT_EUR) or 0.0)
             fund_totals[key] = fund_totals.get(key, 0.0) + gross
 
         if fund_totals:
