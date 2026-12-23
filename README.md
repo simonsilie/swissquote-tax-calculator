@@ -4,8 +4,7 @@ Python-Skript zur Auswertung von Swissquote-Transaktions-CSVs für die deutsche 
 
 ## Entwicklung
 
-Für Python-Code und Tests gelten die [Python coding guidelines](docs/python-coding-guidelines.md),
-übernommen aus dem Repository `home-automation`.
+Für Python-Code und Tests gelten die [Python coding guidelines](docs/python-coding-guidelines.md).
 
 ```bash
 uv run --locked ruff check .
@@ -152,7 +151,8 @@ Das Skript lädt für **jede Transaktion** den Wechselkurs des exakten Transakti
 
 - Vorteil: Korrekte steuerliche Bewertung pro Transaktion
 - Caching: Kurse werden lokal in `~/.cache/swissquote-tax/fx_rates.json` gespeichert (keine doppelten API-Aufrufe)
-- Fallback-Kette: Tageskurs API → Hinterlegte Standardwerte
+- Fehler beim API-Aufruf, ungültige Kurse und Cache-Fehler brechen die Berechnung mit einer Fehlermeldung ab.
+- Nur mit `SWISSQUOTE_TAX_OFFLINE=true` werden hinterlegte, ungefähre Jahreskurse verwendet; fehlende Kurse führen auch dann zum Abbruch.
 
 ### Beispiel
 

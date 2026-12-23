@@ -138,7 +138,9 @@ def main() -> None:
 def run_app() -> None:
     process = subprocess.Popen(["streamlit", "run", __file__])
     try:
-        process.wait()
+        exit_code = process.wait()
+        if exit_code:
+            raise SystemExit(exit_code)
     except KeyboardInterrupt:
         process.terminate()
         process.wait()

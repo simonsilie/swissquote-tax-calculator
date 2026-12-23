@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import math
 import os
 import random
 import time
@@ -65,15 +66,17 @@ def _fetch_with_retry(
     open_url: Callable[..., ContextManager[BinaryIO]] = urllib.request.urlopen,
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float, float], float] = random.uniform,
-) -> Optional[dict[object, object]]:
+) -> object:
     """GET a JSON document with exponential backoff and jitter.
 
     Retries transient failures (connection errors, timeouts, HTTP 408/429/5xx).
-    Malformed JSON is retried as well. Other client errors (e.g. 404) return
-    None immediately. Returns None when all attempts are exhausted.
+    Malformed JSON is retried as well. Other client errors (e.g. 404) propagate
+    immediately. Exhausted retries raise with the original failure as the cause.
 
     The HTTP opener, sleep, and jitter sources are injectable I/O boundaries.
     """
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
     request = urllib.request.Request(url)
     request.add_header("User-Agent", "Mozilla/5.0 (compatible; TaxScript/1.0)")
 
@@ -86,8 +89,7 @@ def _fetch_with_retry(
                 return json.load(response)
         except urllib.error.HTTPError as e:
             if not _is_retryable_http_error(e):
-                logger.warning(f"Frankfurter API client error {e.code} for {url}: {e.reason}")
-                return None
+                raise
             last_error = e
         except (URLError, TimeoutError, OSError) as e:
             last_error = e
@@ -105,8 +107,7 @@ def _fetch_with_retry(
             sleep(sleep_seconds)
             backoff *= API_BACKOFF_MULTIPLIER
 
-    logger.warning(f"Frankfurter API failed after {max_attempts} attempts: {last_error}")
-    return None
+    raise RuntimeError(f"Frankfurter API failed for {url} after {max_attempts} attempts: {last_error}") from last_error
 
 
 class FXRateCache(Protocol):
@@ -124,34 +125,38 @@ class JsonFXRateCache:
         self.cache_file = cache_file
 
     def load(self) -> dict[str, dict[str, float]]:
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file, "r", encoding="utf-8") as file:
-                    return json.load(file)
-            except json.JSONDecodeError:
-                logger.warning(f"Corrupted FX rate cache file '{self.cache_file}', starting fresh")
-            except OSError as error:
-                logger.warning(f"Cannot read FX rate cache file '{self.cache_file}': {error}")
-        return {}
+        try:
+            with self.cache_file.open("r", encoding="utf-8") as file:
+                rates = json.load(file)
+        except FileNotFoundError:
+            return {}
+        if not isinstance(rates, dict):
+            raise ValueError(f"Invalid FX rate cache in '{self.cache_file}': expected an object")
+        for day, day_rates in rates.items():
+            if not isinstance(day, str) or not isinstance(day_rates, dict):
+                raise ValueError(f"Invalid FX rate cache entry in '{self.cache_file}': {day!r}")
+            for currency, rate in day_rates.items():
+                _validate_rate(rate, f"cache '{self.cache_file}', {day}, {currency}")
+        return rates
 
     def save(self, rates: dict[str, dict[str, float]]) -> None:
-        try:
-            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp_file = self.cache_file.with_suffix(".tmp")
-            with open(tmp_file, "w", encoding="utf-8") as file:
-                json.dump(rates, file, ensure_ascii=False, indent=2)
-            tmp_file.replace(self.cache_file)
-        except OSError as error:
-            logger.warning(f"Failed to save FX rate cache: {error}")
+        self.cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = self.cache_file.with_suffix(".tmp")
+        with tmp_file.open("w", encoding="utf-8") as file:
+            json.dump(rates, file, ensure_ascii=False, indent=2)
+        tmp_file.replace(self.cache_file)
+
+
+def _validate_rate(rate: object, context: str) -> float:
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+        raise ValueError(f"Invalid FX rate for {context}: {rate!r}; expected a positive finite number")
+    return float(rate)
 
 
 class DailyFXRateFetcher:
-    """Fetches daily EUR exchange rates with caching and multi-tier fallback.
+    """Fetch daily EUR exchange rates with caching, propagating failures.
 
-    Fallback chain: cached rate → Frankfurter daily API → hardcoded EZB approximate
-    rates. Fallback approximations are kept in memory only and are never written to
-    the persistent cache, so a later run (or a recovered connection) can still fetch
-    the real daily rate from the API.
+    Hardcoded approximate rates are used only in explicitly selected offline mode.
 
     Callers can inject a cache and JSON transport for isolated tests. An
     explicit ``offline`` value overrides the SWISSQUOTE_TAX_OFFLINE setting.
@@ -162,14 +167,13 @@ class DailyFXRateFetcher:
         cache_file: Optional[Path] = None,
         *,
         cache: FXRateCache | None = None,
-        fetch_json: Callable[[str], dict[object, object] | None] = _fetch_with_retry,
+        fetch_json: Callable[[str], object] = _fetch_with_retry,
         offline: bool | None = None,
     ) -> None:
         self.cache_file = cache_file or CACHE_FILE
         self._store = cache if cache is not None else JsonFXRateCache(self.cache_file)
         self._fetch_json = fetch_json
         self._cache = self._store.load()
-        self._fallback_cache: dict[str, dict[str, float]] = {}
         self._offline = False
         if offline is not None:
             self._offline = offline
@@ -178,39 +182,35 @@ class DailyFXRateFetcher:
             if raw.lower() in ("1", "true", "yes"):
                 self._offline = True
             elif raw and raw.lower() not in ("0", "false", "no"):
-                logger.warning(f"Invalid SWISSQUOTE_TAX_OFFLINE value '{raw}', treating as disabled")
+                raise ValueError(f"Invalid SWISSQUOTE_TAX_OFFLINE value '{raw}'; expected true or false")
 
-    def _fetch_daily_from_api(self, target_date: date, currencies: Sequence[str]) -> Optional[dict[str, float]]:
+    def _fetch_daily_from_api(self, target_date: date, currencies: Sequence[str]) -> dict[str, float]:
         date_str = target_date.isoformat()
         currency_param = ",".join(currencies)
         url = f"https://api.frankfurter.dev/v1/{date_str}?from=EUR&to={currency_param}"
         data = self._fetch_json(url)
-        if data is None:
-            return None
+        if not isinstance(data, dict):
+            raise ValueError(f"Frankfurter API returned an invalid response for {date_str}: {data!r}")
 
         rates = data.get("rates")
         if not isinstance(rates, dict):
-            logger.warning(f"Frankfurter API response missing 'rates' key for {date_str}")
-            return None
+            raise ValueError(f"Frankfurter API response missing valid 'rates' for {date_str}")
 
         day_rates = rates.get(date_str, rates)
         if not isinstance(day_rates, dict):
-            logger.warning(f"Frankfurter API returned unexpected rate shape for {date_str}")
-            return None
+            raise ValueError(f"Frankfurter API returned unexpected rate shape for {date_str}")
         result: dict[str, float] = {"EUR": 1.00}
         for curr in currencies:
-            if curr in day_rates:
-                result[curr] = round(day_rates[curr], 4)
-        if len(result) == 1:
-            logger.warning(
-                f"Frankfurter API returned no requested currencies for {date_str} (found keys: {sorted(day_rates.keys())})",
-            )
-            return None
+            if curr == "EUR" or curr not in day_rates:
+                continue
+            rate = _validate_rate(day_rates[curr], f"{date_str}, {curr}")
+            # Preserve the cache's four-decimal precision without rounding small rates to zero.
+            result[curr] = round(rate, 4) or rate
         return result
 
     def get_fallback_rates(self, year: int) -> dict[str, float]:
         if year not in FALLBACK_FX_RATES:
-            raise KeyError(f"No fallback FX rates for year {year}")
+            raise ValueError(f"No offline FX rates for year {year}")
         return FALLBACK_FX_RATES[year]
 
     def get_rate(self, target_date: date, currency: str) -> float:
@@ -220,39 +220,23 @@ class DailyFXRateFetcher:
         if self._offline:
             rate = self.get_fallback_rates(target_date.year).get(currency)
             if rate is None:
-                logger.warning(
-                    f"Unknown currency '{currency}' for {target_date} — no fallback rate, assuming 1:1",
-                )
-                return 1.0
+                raise ValueError(f"No offline FX rate for '{currency}' on {target_date}")
             return rate
 
         date_str = target_date.isoformat()
-        year = target_date.year
 
-        if date_str in self._cache and currency in self._cache[date_str]:
-            return self._cache[date_str][currency]
+        cached_rates = self._cache.get(date_str, {})
+        if currency in cached_rates:
+            return _validate_rate(cached_rates[currency], f"cache, {date_str}, {currency}")
 
-        if date_str in self._fallback_cache and currency in self._fallback_cache[date_str]:
-            # Reuse the (approximate) fallback chosen earlier in this run.
-            return self._fallback_cache[date_str][currency]
-
-        daily_rates = self._fetch_daily_from_api(target_date, DEFAULT_CURRENCIES)
-        if daily_rates:
-            self._cache[date_str] = daily_rates
-            self._store.save(self._cache)
-            if currency in daily_rates:
-                return daily_rates[currency]
-
-        fallback_rate = self.get_fallback_rates(year).get(currency)
-        if fallback_rate is None:
-            logger.warning(
-                f"Unknown currency '{currency}' for {date_str} — no fallback rate, assuming 1:1",
-            )
-            return 1.0
-        # Keep the approximation in memory only: persisting it would hide real
-        # daily API rates from every later run, even after connectivity recovers.
-        self._fallback_cache.setdefault(date_str, {})[currency] = fallback_rate
-        return fallback_rate
+        currencies = tuple(dict.fromkeys((*DEFAULT_CURRENCIES, currency)))
+        daily_rates = self._fetch_daily_from_api(target_date, currencies)
+        if currency not in daily_rates:
+            raise ValueError(f"Frankfurter API returned no {currency} rate for {date_str}")
+        updated_cache = {**self._cache, date_str: {**daily_rates, **cached_rates}}
+        self._store.save(updated_cache)
+        self._cache = updated_cache
+        return daily_rates[currency]
 
     def get_rates_for_date(self, target_date: date) -> dict[str, float]:
         result = {}
