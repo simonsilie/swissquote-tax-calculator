@@ -1,7 +1,29 @@
+from pathlib import Path
+
 from tests.cli_test_helpers import run_cli
 
 
 OFFLINE = {"SWISSQUOTE_TAX_OFFLINE": "true"}
+
+
+def test_output_directory_contains_report_and_details(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;Nettobetrag;Währung
+01-01-2025 08:44:32;Zinsen auf Einlagen;12.34;EUR
+"""
+    output = tmp_path / "report"
+
+    result = run_cli(csv_content, ["--output", str(output), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert (output / "tax_summary_elster.md").is_file()
+    assert (output / "tax_summary_elster.pdf").is_file()
+    assert "Zinsen auf Einlagen" in (output / "details.csv").read_text(encoding="utf-8")
+
+
+def test_csv_format_overrides_are_rejected() -> None:
+    result = run_cli("", ["--sep", ","])
+
+    assert result.returncode == 2
 
 
 def test_basic_functionality_dividends_and_interest() -> None:

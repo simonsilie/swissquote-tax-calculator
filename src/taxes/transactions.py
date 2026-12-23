@@ -6,6 +6,17 @@ from loguru import logger
 
 from taxes.fx_rates import FALLBACK_FX_RATES
 
+COL_DATE = "Datum"
+COL_NAME = "Name"
+COL_TYPE = "Transaktionen"
+COL_CURRENCY = "Währung"
+COL_AMOUNT = "Nettobetrag"
+COL_WITHHOLDING_TAX = "Kosten"
+COL_WITHHOLDING_TAX_EUR = "Quellensteuer_EUR"
+COL_ISIN = "ISIN"
+COL_QUANTITY = "Anzahl"
+COL_EUR = "Nettobetrag_EUR"
+COL_GROSS_EUR = "Bruttobetrag_EUR"
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
 # CSV line numbering: line 1 is the header, data rows start at line 2.
@@ -32,22 +43,15 @@ def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
     return "\n".join(lines)
 
 
-def load_csv(
-    path: Path,
-    encoding: str,
-    separator: str,
-    date_col: str,
-    amount_col: str,
-    withholding_tax_col: str,
-) -> pl.DataFrame:
+def load_csv(path: Path) -> pl.DataFrame:
     """Load a Swissquote CSV and strictly validate its date and amount columns."""
     try:
         dataframe = pl.read_csv(
             path,
-            encoding=encoding,
-            separator=separator,
+            encoding="latin1",
+            separator=";",
             try_parse_dates=True,
-            schema_overrides={date_col: pl.String},
+            schema_overrides={COL_DATE: pl.String},
         )
     except FileNotFoundError:
         sys.exit(f"Fehler: Datei '{path}' nicht gefunden")
@@ -55,12 +59,12 @@ def load_csv(
         logger.error(f"Failed to read CSV '{path}': {error}")
         sys.exit(f"Fehler beim Einlesen der CSV: {error}")
 
-    if date_col not in dataframe.columns:
-        sys.exit(f"Fehler: Spalte '{date_col}' nicht gefunden")
+    if COL_DATE not in dataframe.columns:
+        sys.exit(f"Fehler: Spalte '{COL_DATE}' nicht gefunden")
 
-    dataframe = _validate_and_parse_dates(dataframe, date_col)
-    dataframe = _parse_numeric_column(dataframe, amount_col)
-    dataframe = _parse_numeric_column(dataframe, withholding_tax_col)
+    dataframe = _validate_and_parse_dates(dataframe, COL_DATE)
+    dataframe = _parse_numeric_column(dataframe, COL_AMOUNT)
+    dataframe = _parse_numeric_column(dataframe, COL_WITHHOLDING_TAX)
 
     return dataframe
 

@@ -89,48 +89,18 @@ Die Transaktionsdetails sind in einem aufklappbaren Bereich mit Tabs für Divide
 
 - `transactions.csv` — Export aus Swissquote (Semikolon-getrennt, Latin1)
 
-### Wichtige Optionen
+### Optionen
 
-| Option | Standard | Beschreibung |
-| -------- | ---------- | -------------- |
-| `--dividend-types` | `Dividende` | Transaktionstypen für Dividenden |
-| `--interest-types` | `Zinsen auf Einlagen` | Transaktionstypen für Zinsen |
-| `--withholding-tax-types` | `Steuerrückbehalt Quellensteuer Withholding Tax` | Transaktionstypen für separate Quellensteuer-Buchungen |
-| `--purchase-types` | `Kauf` | Transaktionstypen für Wertpapierkäufe |
-| `--sale-types` | `Verkauf` | Transaktionstypen für Wertpapierverkäufe |
-| `--tax-year` | Auto | Steuerjahr bei einer CSV mit Käufen aus Vorjahren |
-| `--col-withholding-tax` | `Kosten` | Spalte mit einbehaltener Quellensteuer im Swissquote-Standardexport |
-| `--col-withholding-tax-eur` | `Quellensteuer_EUR` | EUR-Spalte für Quellensteuer (Output) |
-| `--withholding-tax-rules` | `withholding-tax-rules.toml`, falls vorhanden | TOML-Datei mit ISIN-/Präfixregeln für Quellensteuer |
-| `--round` | nein | Auf ganze Euro runden |
-| `--no-details` | nein | Details nicht ausgeben |
-| `--output file.csv` | nein | Ergebnisse als CSV exportieren |
+| Option | Beschreibung |
+| -------- | ---------- |
+| `--tax-year JAHR` | Steuerjahr auswählen, erforderlich bei mehrjährigen Exporten |
+| `--output ORDNER` | ELSTER-Bericht und `details.csv` im angegebenen Ordner speichern |
+| `--round` | Auf ganze Euro runden |
+| `--no-details` | Transaktionsdetails in der Konsole ausblenden |
 
-### Konfiguration per Umgebungsvariable oder Datei
-
-Alle Optionen koennen auch als Umgebungsvariablen mit dem Praefix `SWISSQUOTE_TAX_` gesetzt werden. Aus
-`--tax-year` wird beispielsweise `SWISSQUOTE_TAX_TAX_YEAR`. Kommandozeilenargumente haben Vorrang vor
-Umgebungsvariablen.
-
-```bash
-# Lokale Konfiguration aus der Vorlage erstellen und anpassen
-cp template.env .env
-# .env fuer diesen Shell-Prozess laden
-source .env
-uv run swissquote-tax-calculator transactions.csv --no-details
-```
-
-Alternativ liest `--config` eine Datei mit Optionen im Format `option = wert`. Auch hier ueberschreiben
-Kommandozeilenargumente die konfigurierten Werte.
-
-```ini
-# tax-calculator.conf
-round = true
-```
-
-```bash
-uv run swissquote-tax-calculator transactions.csv --config tax-calculator.conf
-```
+Ohne `--output` schreibt die CLI nur `tax_summary_elster.md` und `tax_summary_elster.pdf` ins aktuelle Arbeitsverzeichnis.
+Die CLI unterstützt ausschließlich den deutschsprachigen Swissquote-Standardexport. Spaltennamen,
+Transaktionstypen, Trennzeichen und Encoding sind fest vorgegeben.
 
 ### Quellensteuer-Regeln nach ISIN
 
@@ -144,8 +114,7 @@ cp withholding-tax-rules.template.toml withholding-tax-rules.toml
 uv run swissquote-tax-calculator transactions.csv
 ```
 
-Eine `withholding-tax-rules.toml` im aktuellen Arbeitsverzeichnis wird automatisch geladen. Mit
-`--withholding-tax-rules PFAD` kann eine abweichende Regeldatei verwendet werden.
+Eine `withholding-tax-rules.toml` im aktuellen Arbeitsverzeichnis wird automatisch geladen.
 
 `[[country]]`-Regeln gelten für die ersten zwei Zeichen der ISIN, beispielsweise `DE`, `CH` oder `FR`.
 Eine `[[security]]`-Regel für eine konkrete ISIN überschreibt immer die Länderregel. Beide Regeltypen
@@ -217,19 +186,11 @@ Für das Steuerjahr 2025 entsprechen die Formularfelder der Anlage KAP üblicher
 
 ### Quellensteuer
 
-Im Swissquote-Standardexport wird die einbehaltene Quellensteuer in der Spalte `Kosten` geführt; diese verwendet das Skript standardmäßig. Der Betrag wird mit demselben Tages- oder Jahreskurs wie der zugehörige Ertrag in EUR umgerechnet. Negative Abzüge im CSV-Export werden als positiver Betrag ausgewiesen. Die Anrechnung in Anlage KAP Zeile 41 erfolgt jedoch nur mit einer passenden ISIN-Regel aus `--withholding-tax-rules`.
+Im Swissquote-Standardexport wird die einbehaltene Quellensteuer in der Spalte `Kosten` geführt; diese verwendet das Skript standardmäßig. Der Betrag wird mit demselben Tages- oder Jahreskurs wie der zugehörige Ertrag in EUR umgerechnet. Negative Abzüge im CSV-Export werden als positiver Betrag ausgewiesen. Die Anrechnung in Anlage KAP Zeile 41 erfolgt jedoch nur mit einer passenden ISIN-Regel aus `withholding-tax-rules.toml`.
 
 Die ausgewiesenen Dividenden- und Zinserträge sind **Bruttobeträge** vor Quellensteuerabzug: Das Skript rechnet die einbehaltene Steuer aus `Kosten` wieder auf den Nettobetrag auf (`Bruttobetrag_EUR = Nettobetrag_EUR + Quellensteuer_EUR`), da für die deutsche Steuererklärung der Bruttoertrag anzugeben und die Steuer separat anzurechnen ist.
 
 - Quellensteuer auf Dividenden und Zinsen zusammen für Anlage KAP Zeile 41
-
-Bei einem abweichenden CSV-Export mit einer eigenen Spalte `Quellensteuer` wird diese beim Aufruf angegeben:
-
-```bash
-uv run swissquote-tax-calculator \
-  --col-withholding-tax Quellensteuer \
-  transactions.csv
-```
 
 Die endgültige Anrechenbarkeit und die Felder des aktuellen ELSTER-Formulars sind vor Abgabe zu prüfen.
 
