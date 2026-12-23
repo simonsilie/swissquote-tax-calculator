@@ -11,7 +11,7 @@ def run_cli(
     environment: dict[str, str] | None = None,
     withholding_tax_rules: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the installed CLI offline in a disposable working directory and home."""
+    """Run the CLI offline with a fake PDF renderer in a disposable working directory and home."""
     with tempfile.TemporaryDirectory() as directory:
         working_directory = Path(directory)
         home_directory = working_directory / "home"
@@ -21,7 +21,9 @@ def run_cli(
         environment_variables = {
             key: value for key, value in os.environ.items() if not key.startswith("SWISSQUOTE_TAX_")
         }
+        root = Path(__file__).resolve().parents[1]
         environment_variables.update(
+            PYTHONPATH=os.pathsep.join((str(root), str(root / "src"))),
             HOME=str(home_directory),
             XDG_CACHE_HOME=str(home_directory / ".cache"),
             XDG_CONFIG_HOME=str(home_directory / ".config"),
@@ -29,11 +31,10 @@ def run_cli(
         )
         if environment:
             environment_variables.update(environment)
-        command_arguments = [sys.executable, "-m", "taxes.cli", str(csv_file), "--no-export-summary", *arguments]
+        command_arguments = [sys.executable, "-m", "tests.cli_test_helpers", str(csv_file), *arguments]
         if withholding_tax_rules is not None:
             rules_file = working_directory / "withholding-tax-rules.toml"
             rules_file.write_text(withholding_tax_rules, encoding="utf-8")
-            command_arguments.extend(["--withholding-tax-rules", str(rules_file)])
         return subprocess.run(
             command_arguments,
             capture_output=True,
@@ -42,3 +43,10 @@ def run_cli(
             env=environment_variables,
             timeout=60,
         )
+
+
+if __name__ == "__main__":
+    from taxes.cli import main
+    from tests.fakes import write_fake_pdf
+
+    main(pdf_renderer=write_fake_pdf)

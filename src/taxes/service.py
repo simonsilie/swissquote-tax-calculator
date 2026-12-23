@@ -1,9 +1,10 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 from loguru import logger
 
+from taxes import transactions as tx
 from taxes.currency_conversion import apply_fx_rates_daily
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
 from taxes.result import DividendSummary, InterestSummary, Result, StockSalesSummary
@@ -20,62 +21,18 @@ from taxes.withholding_tax import (
     tag_dividend_forms,
 )
 
-DEFAULT_DIVIDEND_TYPES: list[str] = ["Dividende"]
-DEFAULT_INTEREST_TYPES: list[str] = ["Zinsen auf Einlagen"]
-DEFAULT_WITHHOLDING_TAX_TYPES: list[str] = ["Steuerrückbehalt", "Quellensteuer", "Withholding Tax"]
-DEFAULT_PURCHASE_TYPES: list[str] = ["Kauf"]
-DEFAULT_SALE_TYPES: list[str] = ["Verkauf"]
+DIVIDEND_TYPES: list[str] = ["Dividende"]
+INTEREST_TYPES: list[str] = ["Zinsen auf Einlagen"]
+WITHHOLDING_TAX_TYPES: list[str] = ["Steuerrückbehalt", "Quellensteuer", "Withholding Tax"]
+PURCHASE_TYPES: list[str] = ["Kauf"]
+SALE_TYPES: list[str] = ["Verkauf"]
 DEFAULT_WITHHOLDING_TAX_RULES_FILE = Path("withholding-tax-rules.toml")
-
-DEFAULT_COLUMNS: dict[str, str] = {
-    "date": "Datum",
-    "name": "Name",
-    "transaction_type": "Transaktionen",
-    "currency": "Währung",
-    "net_amount": "Nettobetrag",
-    "net_amount_eur": "Nettobetrag_EUR",
-    "gross_amount_eur": "Bruttobetrag_EUR",
-    "withholding_tax": "Kosten",
-    "withholding_tax_eur": "Quellensteuer_EUR",
-    "isin": "ISIN",
-    "quantity": "Anzahl",
-}
 
 
 @dataclass
 class TaxConfig:
-    """Input configuration for a tax calculation run.
-
-    Bundles the CSV source, column mappings, transaction-type mappings, and
-    output options so that ``calculate_taxes`` takes a single object instead
-    of 23 loose parameters. Field defaults mirror the Swissquote standard
-    export; the CLI passes user overrides into a fresh instance.
-
-    ``fx_fetcher`` allows injecting an exchange-rate source (dependency
-    injection). When omitted, a real ``DailyFXRateFetcher`` is constructed
-    lazily so tests can supply a fake without touching the network.
-    """
-
     csv_file: Path
     tax_year: int | None = None
-    encoding: str = "latin1"
-    sep: str = ";"
-    dividend_types: list[str] = field(default_factory=lambda: DEFAULT_DIVIDEND_TYPES.copy())
-    interest_types: list[str] = field(default_factory=lambda: DEFAULT_INTEREST_TYPES.copy())
-    withholding_tax_types: list[str] = field(default_factory=lambda: DEFAULT_WITHHOLDING_TAX_TYPES.copy())
-    purchase_types: list[str] = field(default_factory=lambda: DEFAULT_PURCHASE_TYPES.copy())
-    sale_types: list[str] = field(default_factory=lambda: DEFAULT_SALE_TYPES.copy())
-    col_date: str = DEFAULT_COLUMNS["date"]
-    col_name: str = DEFAULT_COLUMNS["name"]
-    col_type: str = DEFAULT_COLUMNS["transaction_type"]
-    col_currency: str = DEFAULT_COLUMNS["currency"]
-    col_amount: str = DEFAULT_COLUMNS["net_amount"]
-    col_withholding_tax: str = DEFAULT_COLUMNS["withholding_tax"]
-    col_withholding_tax_eur: str = DEFAULT_COLUMNS["withholding_tax_eur"]
-    col_isin: str = DEFAULT_COLUMNS["isin"]
-    col_quantity: str = DEFAULT_COLUMNS["quantity"]
-    col_eur: str = DEFAULT_COLUMNS["net_amount_eur"]
-    col_gross_eur: str = DEFAULT_COLUMNS["gross_amount_eur"]
     round_amount: bool = False
     withholding_tax_rules_path: Path | None = None
     fx_fetcher: FXRateFetcher | None = None
@@ -83,24 +40,6 @@ class TaxConfig:
 
 def calculate_taxes(config: TaxConfig) -> Result:
     tax_year = config.tax_year
-    encoding = config.encoding
-    sep = config.sep
-    dividend_types = config.dividend_types
-    interest_types = config.interest_types
-    withholding_tax_types = config.withholding_tax_types
-    purchase_types = config.purchase_types
-    sale_types = config.sale_types
-    col_date = config.col_date
-    col_type = config.col_type
-    col_currency = config.col_currency
-    col_amount = config.col_amount
-    col_withholding_tax = config.col_withholding_tax
-    col_withholding_tax_eur = config.col_withholding_tax_eur
-    col_isin = config.col_isin
-    col_quantity = config.col_quantity
-    col_eur = config.col_eur
-    col_gross_eur = config.col_gross_eur
-
     withholding_tax_rules_path = config.withholding_tax_rules_path
     if withholding_tax_rules_path is None and DEFAULT_WITHHOLDING_TAX_RULES_FILE.is_file():
         withholding_tax_rules_path = DEFAULT_WITHHOLDING_TAX_RULES_FILE
@@ -110,58 +49,51 @@ def calculate_taxes(config: TaxConfig) -> Result:
     except ValueError as error:
         raise ValueError(f"Fehler beim Laden der Quellensteuer-Regeln: {error}") from error
 
-    df = load_csv(
-        config.csv_file,
-        encoding,
-        sep,
-        col_date,
-        col_amount,
-        col_withholding_tax,
-    )
+    df = load_csv(config.csv_file)
 
-    required_cols: list[str] = [col_type, col_currency, col_amount]
+    required_cols: list[str] = [tx.COL_TYPE, tx.COL_CURRENCY, tx.COL_AMOUNT]
     missing: list[str] = [c for c in required_cols if c not in df.columns]
     if missing:
         raise ValueError(f"Fehler: Fehlende Spalten in CSV: {missing}")
 
-    resolved_tax_year: int = detect_tax_year(df, col_date, tax_year)
-    validate_data(df, col_amount, col_currency, col_type)
+    resolved_tax_year: int = detect_tax_year(df, tx.COL_DATE, tax_year)
+    validate_data(df, tx.COL_AMOUNT, tx.COL_CURRENCY, tx.COL_TYPE)
 
     fetcher = config.fx_fetcher if config.fx_fetcher is not None else DailyFXRateFetcher()
 
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {resolved_tax_year} ===")
-    df = apply_fx_rates_daily(df, fetcher, col_date, col_currency, col_amount, col_eur)
+    df = apply_fx_rates_daily(df, fetcher, tx.COL_DATE, tx.COL_CURRENCY, tx.COL_AMOUNT, tx.COL_EUR)
 
-    if col_withholding_tax in df.columns:
+    if tx.COL_WITHHOLDING_TAX in df.columns:
         df = apply_fx_rates_daily(
             df,
             fetcher,
-            col_date,
-            col_currency,
-            col_withholding_tax,
-            col_withholding_tax_eur,
+            tx.COL_DATE,
+            tx.COL_CURRENCY,
+            tx.COL_WITHHOLDING_TAX,
+            tx.COL_WITHHOLDING_TAX_EUR,
         )
 
-    if col_withholding_tax_eur in df.columns:
+    if tx.COL_WITHHOLDING_TAX_EUR in df.columns:
         df = df.with_columns(
-            (pl.col(col_eur) + pl.col(col_withholding_tax_eur).abs().fill_null(0.0)).alias(col_gross_eur)
+            (pl.col(tx.COL_EUR) + pl.col(tx.COL_WITHHOLDING_TAX_EUR).abs().fill_null(0.0)).alias(tx.COL_GROSS_EUR)
         )
     else:
-        df = df.with_columns(pl.col(col_eur).alias(col_gross_eur))
+        df = df.with_columns(pl.col(tx.COL_EUR).alias(tx.COL_GROSS_EUR))
 
-    tax_year_df = df.filter(pl.col(col_date).dt.year() == resolved_tax_year)
-    dividends: pl.DataFrame = tax_year_df.filter(pl.col(col_type).is_in(dividend_types))
-    interest: pl.DataFrame = tax_year_df.filter(pl.col(col_type).is_in(interest_types))
-    withholding_tax_transactions: pl.DataFrame = tax_year_df.filter(pl.col(col_type).is_in(withholding_tax_types))
+    tax_year_df = df.filter(pl.col(tx.COL_DATE).dt.year() == resolved_tax_year)
+    dividends: pl.DataFrame = tax_year_df.filter(pl.col(tx.COL_TYPE).is_in(DIVIDEND_TYPES))
+    interest: pl.DataFrame = tax_year_df.filter(pl.col(tx.COL_TYPE).is_in(INTEREST_TYPES))
+    withholding_tax_transactions: pl.DataFrame = tax_year_df.filter(pl.col(tx.COL_TYPE).is_in(WITHHOLDING_TAX_TYPES))
 
     # Sales of securities explicitly flagged ``instrument = "fund"`` need
     # fund-specific treatment (Anlage KAP-INV, Teilfreistellung); reporting
     # them as ordinary Aktiengewinne would be wrong, so they are rejected.
-    if col_isin in df.columns:
-        sales = df.filter(pl.col(col_type).is_in(sale_types))
+    if tx.COL_ISIN in df.columns:
+        sales = df.filter(pl.col(tx.COL_TYPE).is_in(SALE_TYPES))
         if not sales.is_empty():
             fund_sale_isins = (
-                withholding_tax_rules.get_rules_for_isins(sales[col_isin])
+                withholding_tax_rules.get_rules_for_isins(sales[tx.COL_ISIN])
                 .filter(pl.col("instrument") == "fund")
                 .get_column("isin")
                 .unique()
@@ -183,52 +115,52 @@ def calculate_taxes(config: TaxConfig) -> Result:
     try:
         stock_sales = calculate_realized_stock_results(
             df,
-            purchase_types,
-            sale_types,
-            col_date,
-            col_type,
-            col_isin,
-            col_quantity,
-            col_eur,
-        ).filter(pl.col(col_date).dt.year() == resolved_tax_year)
+            PURCHASE_TYPES,
+            SALE_TYPES,
+            tx.COL_DATE,
+            tx.COL_TYPE,
+            tx.COL_ISIN,
+            tx.COL_QUANTITY,
+            tx.COL_EUR,
+        ).filter(pl.col(tx.COL_DATE).dt.year() == resolved_tax_year)
     except ValueError as error:
         raise ValueError(f"Fehler: {error}") from error
 
-    total_interest: float = float(interest[col_gross_eur].sum())
+    total_interest: float = float(interest[tx.COL_GROSS_EUR].sum())
     total_stock_sales: float = float(stock_sales["Gewinn_Verlust_EUR"].sum())
     dividend_tax_summary = WithholdingTaxSummary()
     interest_tax_summary = WithholdingTaxSummary()
     standalone_tax_summary = WithholdingTaxSummary()
-    if col_withholding_tax_eur in df.columns:
+    if tx.COL_WITHHOLDING_TAX_EUR in df.columns:
         dividends, dividend_tax_summary = classify_embedded_withholding_taxes(
             dividends,
             withholding_tax_rules,
-            col_isin,
-            col_eur,
-            col_withholding_tax_eur,
+            tx.COL_ISIN,
+            tx.COL_EUR,
+            tx.COL_WITHHOLDING_TAX_EUR,
         )
         interest, interest_tax_summary = classify_embedded_withholding_taxes(
             interest,
             withholding_tax_rules,
-            col_isin,
-            col_eur,
-            col_withholding_tax_eur,
+            tx.COL_ISIN,
+            tx.COL_EUR,
+            tx.COL_WITHHOLDING_TAX_EUR,
         )
     withholding_tax_transactions, standalone_tax_summary = classify_standalone_withholding_taxes(
         withholding_tax_transactions,
         withholding_tax_rules,
-        col_isin,
-        col_eur,
+        tx.COL_ISIN,
+        tx.COL_EUR,
     )
     combined_withholding_tax_summary = dividend_tax_summary + interest_tax_summary + standalone_tax_summary
 
-    dividends = tag_dividend_forms(dividends, withholding_tax_rules, col_isin)
+    dividends = tag_dividend_forms(dividends, withholding_tax_rules, tx.COL_ISIN)
     domestic_share_dividends = dividends.filter(pl.col("Formular") == DOMESTIC_SHARE_FORM)
     foreign_share_dividends = dividends.filter(pl.col("Formular") == FOREIGN_SHARE_FORM)
     fund_dividends = dividends.filter(pl.col("Formular") == FUND_FORM)
-    total_domestic_share_dividends: float = float(domestic_share_dividends[col_gross_eur].sum())
-    total_foreign_share_dividends: float = float(foreign_share_dividends[col_gross_eur].sum())
-    total_fund_dividends: float = float(fund_dividends[col_gross_eur].sum())
+    total_domestic_share_dividends: float = float(domestic_share_dividends[tx.COL_GROSS_EUR].sum())
+    total_foreign_share_dividends: float = float(foreign_share_dividends[tx.COL_GROSS_EUR].sum())
+    total_fund_dividends: float = float(fund_dividends[tx.COL_GROSS_EUR].sum())
 
     stock_gains = float(stock_sales.filter(pl.col("Gewinn_Verlust_EUR") > 0)["Gewinn_Verlust_EUR"].sum())
     stock_losses = float(stock_sales.filter(pl.col("Gewinn_Verlust_EUR") < 0)["Gewinn_Verlust_EUR"].sum())
