@@ -64,11 +64,11 @@ def evaluate_transactions(
     stock_sales = _summarize_stock_sales(transactions, tax_year)
 
     tax_year_transactions = transactions.filter(pl.col(columns.DATE).dt.year() == tax_year)
-    dividends = _summarize_dividends(_of_types(tax_year_transactions, DIVIDEND_TYPES), rules)
-    interest = _summarize_interest(_of_types(tax_year_transactions, INTEREST_TYPES), rules)
     standalone_transactions, standalone_tax_summary = classify_standalone_withholding_taxes(
         _of_types(tax_year_transactions, WITHHOLDING_TAX_TYPES), rules
     )
+    dividends = _summarize_dividends(_of_types(tax_year_transactions, DIVIDEND_TYPES), standalone_transactions, rules)
+    interest = _summarize_interest(_of_types(tax_year_transactions, INTEREST_TYPES), rules)
 
     return Result(
         tax_year=tax_year,
@@ -154,24 +154,38 @@ def _summarize_stock_sales(
     )
 
 
-def _summarize_dividends(dividends: pl.DataFrame, rules: SecurityTaxRules) -> DividendSummary:
+def _summarize_dividends(
+    dividends: pl.DataFrame, standalone_taxes: pl.DataFrame, rules: SecurityTaxRules
+) -> DividendSummary:
     classified, tax_summary = classify_embedded_withholding_taxes(dividends, rules)
     tagged = tag_dividend_forms(classified, rules)
     domestic_shares = tagged.filter(pl.col(columns.FORM) == DOMESTIC_SHARE_FORM)
     foreign_shares = tagged.filter(pl.col(columns.FORM) == FOREIGN_SHARE_FORM)
     funds = tagged.filter(pl.col(columns.FORM) == FUND_FORM)
-    domestic_with_tax = (
-        domestic_shares.filter(pl.col(columns.TAX_TREATMENT) == "domestic")
+    has_domestic_tax = (
+        pl.col(columns.TAX_TREATMENT) == "domestic"
         if columns.TAX_TREATMENT in domestic_shares.columns
-        else domestic_shares.head(0)
+        else pl.lit(False)
     )
+    if columns.ISIN in domestic_shares.columns and not standalone_taxes.is_empty():
+        isin = pl.col(columns.ISIN).cast(pl.String).str.to_uppercase()
+        date = pl.col(columns.DATE).dt.date()
+        payment = pl.struct(isin, date)
+        tax_debits = standalone_taxes.filter(
+            (pl.col(columns.TAX_TREATMENT) == "domestic") & (pl.col(columns.NET_AMOUNT_EUR) < 0)
+        )
+        same_day = payment.is_in(tax_debits.select(payment).to_series().implode())
+        same_isin = isin.is_in(tax_debits.select(isin).to_series().implode())
+        # A different booking date is unambiguous only for an ISIN with one dividend in the tax year.
+        has_domestic_tax |= (same_day & (pl.len().over(isin, date) == 1)) | (same_isin & (pl.len().over(isin) == 1))
+
     return DividendSummary(
         transactions=tagged,
         domestic_shares=domestic_shares,
         foreign_shares=foreign_shares,
         funds=funds,
         total_domestic_shares=_gross_total(domestic_shares),
-        total_domestic_shares_with_tax=_gross_total(domestic_with_tax),
+        total_domestic_shares_with_tax=_gross_total(domestic_shares.filter(has_domestic_tax)),
         total_foreign_shares=_gross_total(foreign_shares),
         total_funds=_gross_total(funds),
         tax_summary=tax_summary,

@@ -35,12 +35,7 @@ def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
             path,
             encoding="latin1",
             separator=";",
-            try_parse_dates=True,
-            schema_overrides={
-                columns.DATE: pl.String,
-                columns.NET_AMOUNT: pl.String,
-                columns.WITHHOLDING_TAX: pl.String,
-            },
+            infer_schema=False,
         )
     except FileNotFoundError as error:
         raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
@@ -64,6 +59,7 @@ def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
         )
     dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT)
     dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX)
+    dataframe = _parse_numeric_column(dataframe, columns.QUANTITY)
     validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
     return dataframe.drop(_CSV_ROW) if tax_year is not None else dataframe

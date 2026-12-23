@@ -66,26 +66,21 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
         logger.debug(f"ISIN {key} without explicit rule — stays unclassified")
         return default
 
-    def _resolve_rule(self, isin: str) -> SecurityTaxRule | None:
-        """Resolve the rule for a single ISIN.
-
-        Lookup order: exact ISIN rule, then the two-letter ISIN prefix
-        (country) rule. German ISINs fall back to domestic treatment; every
-        other unconfigured ISIN stays unclassified — its ``Kosten`` must not
-        be treated as creditable foreign tax without an explicit rule.
-        """
+    def _resolve_rule(self, isin: str, *, allow_domestic_fallback: bool = True) -> SecurityTaxRule | None:
         if not isin:
             return None
         isin_upper = isin.upper()
-        rule = super().get(isin_upper, self.country_rules.get(isin_upper[:2]))
+        prefix = isin_upper[:2]
+        rule = super().get(isin_upper, self.country_rules.get(prefix))
         if rule is not None:
             return rule
-        prefix = isin_upper[:2]
-        if len(prefix) == 2 and prefix.isalpha() and prefix == "DE":
+        if allow_domestic_fallback and prefix == "DE":
             return SecurityTaxRule(source_country="DE", tax_treatment="domestic", max_creditable_rate=0.0)
         return None
 
-    def get_rules_for_isins(self, isins: pl.Series, isin_col_name: str = "isin") -> pl.DataFrame:
+    def get_rules_for_isins(
+        self, isins: pl.Series, isin_col_name: str = "isin", *, allow_domestic_fallback: bool = True
+    ) -> pl.DataFrame:
         """
         Vectorized rule lookup for a Polars Series of ISINs.
 
@@ -102,7 +97,7 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
 
         results = []
         for isin in isin_list:
-            rule = self._resolve_rule(str(isin) if isin else "")
+            rule = self._resolve_rule(str(isin) if isin else "", allow_domestic_fallback=allow_domestic_fallback)
             if rule:
                 results.append(
                     {
@@ -325,7 +320,8 @@ def classify_embedded_withholding_taxes(
         isin_series = dataframe[columns.ISIN]
     else:
         isin_series = pl.Series([None] * dataframe.height, dtype=pl.String)
-    rules_df = rules.get_rules_for_isins(isin_series, columns.ISIN)
+    # Kosten can contain fees even when the ISIN identifies a German security.
+    rules_df = rules.get_rules_for_isins(isin_series, columns.ISIN, allow_domestic_fallback=False)
 
     # Join rules back to the dataframe. When the ISIN column exists in the
     # input, drop it from the rules to avoid a duplicate column; when it is

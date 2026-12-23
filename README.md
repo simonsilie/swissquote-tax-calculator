@@ -138,10 +138,12 @@ Dividenden deutscher Aktien mit inländischem Steuerabzug erscheinen in **Anlage
 Ohne diesen Abzug werden deutsche Dividenden 2025 in Zeile 18 und 2026 in Zeile 15 ausgewiesen.
 Ausländische Dividenden fließen 2025 in Zeile 19 und 2026 in Zeile 16 ein.
 
-Ohne Regeldatei oder ohne passende ISIN-Regel wird kein Betrag aus `Kosten` automatisch als anrechenbare ausländische Quellensteuer
-ausgewiesen. Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)
-werden ebenfalls klassifiziert: Inländische Abzüge werden als Kapitalertragsteuer/Soli ausgewiesen,
-ausländische Abzüge ohne zugehörigen Bruttobetrag erscheinen als nicht klassifiziert.
+Beträge aus `Kosten` bleiben ohne passende Regel auch bei deutschen ISINs steuerlich ungeklärt.
+Separate Quellensteuer-Buchungen (Steuerrückbehalt, Quellensteuer, Withholding Tax)
+werden ebenfalls klassifiziert. Inländische Abzüge werden als Kapitalertragsteuer und Soli ausgewiesen.
+Eine separate inländische Steuerbelastung zählt für Zeile 7 zur Dividende derselben ISIN am selben
+Kalendertag, sofern die Zuordnung eindeutig ist. Gibt es im Steuerjahr nur eine Dividende zur ISIN,
+kann der Buchungstag abweichen. Ausländische Abzüge ohne zugehörigen Bruttobetrag bleiben ungeklärt.
 
 ### Wechselkurse
 
@@ -195,6 +197,9 @@ Die ausgewiesenen Dividenden- und Zinserträge sind **Bruttobeträge** vor Quell
 Die endgültige Anrechenbarkeit und die Felder des aktuellen ELSTER-Formulars sind vor Abgabe zu prüfen.
 
 ## Validierungen
+
+Mit `--tax-year` prüft das Skript die Datumsangaben aller Zeilen und validiert Beträge,
+Stückzahlen und Währungen für das gewählte Jahr und die Vorjahre.
 
 Das Skript prüft automatisch:
 
