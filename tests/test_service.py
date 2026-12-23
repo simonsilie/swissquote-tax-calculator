@@ -66,3 +66,25 @@ def test_evaluate_transactions_rejects_sales_of_funds() -> None:
     # Act / Assert
     with pytest.raises(ValueError, match="IE00B3RBWM25"):
         evaluate_transactions(sales, rules, FakeFXRateFetcher({"USD": 1.0}), config)
+
+
+@pytest.mark.parametrize("later_sale_is_fund", [False, True])
+def test_fifo_uses_prior_year_purchases_and_skips_later_sales(later_sale_is_fund: bool) -> None:
+    sales = transactions(
+        Datum=[datetime(2024, 12, 1), datetime(2025, 1, 1), datetime(2026, 1, 1)],
+        Transaktionen=["Kauf", "Verkauf", "Verkauf"],
+        ISIN=["US0000000001", "US0000000001", "IE00B3RBWM25"],
+        Nettobetrag=[-100.0, 120.0, 110.0],
+        Kosten=[0.0, 0.0, 0.0],
+        Währung=["EUR", "EUR", "USD"],
+    )
+    rules = SecurityTaxRules()
+    if later_sale_is_fund:
+        rules["IE00B3RBWM25"] = SecurityTaxRule("IE", "foreign", 0.0, "fund")
+    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
+
+    result = evaluate_transactions(sales, rules, FakeFXRateFetcher({}), config)
+
+    assert result.stock_sales.gains == pytest.approx(20.0)
+    assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
+    assert result.df["Datum"].dt.year().to_list() == [2024, 2025]

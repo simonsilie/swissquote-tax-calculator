@@ -58,6 +58,7 @@ def evaluate_transactions(
     """
     tax_year = detect_tax_year(transactions, config.tax_year)
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {tax_year} ===")
+    transactions = transactions.filter(pl.col(columns.DATE).dt.year() <= tax_year)
     transactions = _convert_to_eur(transactions, fetcher)
     _reject_fund_sales(transactions, rules)
     stock_sales = _summarize_stock_sales(transactions, tax_year)
@@ -138,7 +139,7 @@ def _summarize_stock_sales(
     transactions: pl.DataFrame,
     tax_year: int,
 ) -> StockSalesSummary:
-    """Match sales against purchases of all years, then keep the sales of the tax year."""
+    """Match sales against purchases through the tax year, then keep the sales of the tax year."""
     try:
         sales = calculate_realized_stock_results(transactions, PURCHASE_TYPES, SALE_TYPES)
     except ValueError as error:

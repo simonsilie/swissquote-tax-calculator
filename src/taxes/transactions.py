@@ -39,7 +39,11 @@ def load_csv(path: Path) -> pl.DataFrame:
             encoding="latin1",
             separator=";",
             try_parse_dates=True,
-            schema_overrides={columns.DATE: pl.String},
+            schema_overrides={
+                columns.DATE: pl.String,
+                columns.NET_AMOUNT: pl.String,
+                columns.WITHHOLDING_TAX: pl.String,
+            },
         )
     except FileNotFoundError as error:
         raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error

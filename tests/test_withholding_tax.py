@@ -232,3 +232,14 @@ def test_tag_dividend_forms_splits_funds_domestic_and_foreign_shares() -> None:
         FOREIGN_SHARE_FORM,
         FOREIGN_SHARE_FORM,
     ]
+
+
+def test_rule_lookup_finds_a_matching_isin_after_100_unmatched_isins() -> None:
+    matched = "IE00B3RBWM25"
+    isins = pl.Series([f"US{i:010d}" for i in range(100)] + [matched])
+    rules = SecurityTaxRules({matched: SecurityTaxRule("IE", "foreign", 0.15, "fund", "mixed")})
+
+    resolved = rules.get_rules_for_isins(isins)
+
+    assert resolved.head(100)["tax_treatment"].null_count() == 100
+    assert resolved.row(-1) == (matched, "IE", "foreign", 0.15, "fund", "mixed")

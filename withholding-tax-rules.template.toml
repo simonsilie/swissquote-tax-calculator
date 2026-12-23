@@ -14,6 +14,7 @@
 # instrument values (optional, default "share"):
 # - share: Ordinary share dividend reported in Anlage KAP.
 # - fund: Investment fund / ETF distribution reported in Anlage KAP-INV.
+#   Set fund_type to equity, mixed, real_estate, foreign_real_estate, or other.
 
 # German domestic tax default is already built-in:
 # [[country]]

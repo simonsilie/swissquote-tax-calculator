@@ -3,6 +3,8 @@ from pathlib import Path
 import polars as pl
 from loguru import logger
 
+from taxes import columns
+
 
 def format_amount(value: float, round_amount: bool) -> str:
     """Format a Euro amount for display, optionally rounding to whole Euros."""
@@ -33,21 +35,6 @@ def print_section(
     logger.info(f"Summe: {format_amount(total, round_amount)}")
 
 
-def print_stock_sale_tax_note(stock_sales: pl.DataFrame, result_col: str, round_amount: bool) -> None:
-    """Print Anlage KAP guidance for realized stock sales."""
-    if stock_sales.is_empty():
-        logger.info("   Anlage KAP: Keine Eintragung für Aktienverkäufe (keine Verkaufstransaktionen).")
-        return
-
-    gains = float(stock_sales.filter(pl.col(result_col) > 0)[result_col].sum())
-    losses = float(stock_sales.filter(pl.col(result_col) < 0)[result_col].sum())
-    logger.info("   Anlage KAP: In Kapitalerträgen ohne inländischen Steuerabzug berücksichtigen.")
-    if gains:
-        logger.info(f"   Davon Aktiengewinne (separates Formularfeld): {format_amount(gains, round_amount)}")
-    if losses:
-        logger.info(f"   Davon Aktienverluste (separates Formularfeld): {format_amount(losses, round_amount)}")
-
-
 def export_details(
     dividends: pl.DataFrame,
     interest: pl.DataFrame,
@@ -57,9 +44,14 @@ def export_details(
     """Export all reported tax details to a CSV file."""
     output_dataframe = pl.concat(
         [
-            dividends.with_columns(pl.lit("Dividende").alias("Kategorie")),
-            interest.with_columns(pl.lit("Zinsen").alias("Kategorie")),
-            stock_sales.with_columns(pl.lit("Aktienverkauf").alias("Kategorie")),
+            frame.with_columns(pl.col(columns.QUANTITY).cast(pl.Float64), pl.lit(category).alias("Kategorie"))
+            if columns.QUANTITY in frame.columns
+            else frame.with_columns(pl.lit(category).alias("Kategorie"))
+            for frame, category in (
+                (dividends, "Dividende"),
+                (interest, "Zinsen"),
+                (stock_sales, "Aktienverkauf"),
+            )
         ],
         how="diagonal",
     )

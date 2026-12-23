@@ -73,3 +73,7 @@ class Result:
     withholding_tax_transactions: pl.DataFrame
     standalone_tax_summary: WithholdingTaxSummary
     withholding_tax_summary: WithholdingTaxSummary
+
+    @property
+    def foreign_capital_income(self) -> float:
+        return self.dividends.total_foreign_shares + self.interest.total + self.stock_sales.total

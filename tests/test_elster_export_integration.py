@@ -34,33 +34,36 @@ def test_pdf_failure_propagates_to_export_caller(tmp_path: Path, error: Exceptio
     assert caught.value is error
 
 
-def test_zeile_19_includes_stock_gains(tmp_path: Path) -> None:
-    """Sale gains belong in the line 19 total, not only in the gains subfield."""
-    fund_dividends = pl.DataFrame(schema={"Formular": pl.String, "Fundart": pl.String})
-
+@pytest.mark.parametrize(
+    ("dividends", "interest", "gains", "expected_total"),
+    [(200.0, 50.0, 150.0, "370.00"), (0.0, 0.0, 0.0, "-30.00")],
+)
+def test_zeile_19_includes_gains_and_losses(
+    tmp_path: Path, dividends: float, interest: float, gains: float, expected_total: str
+) -> None:
     md_path = export_elster_mapping(
         output_dir=tmp_path,
         tax_year=2025,
         total_domestic_share_dividends=0.0,
-        total_foreign_share_dividends=200.0,
-        total_interest=50.0,
+        total_foreign_share_dividends=dividends,
+        total_interest=interest,
         total_fund_dividends=0.0,
         withholding_tax_summary=WithholdingTaxSummary(),
-        stock_gains=150.0,
+        stock_gains=gains,
         stock_losses=-30.0,
-        fund_dividends=fund_dividends,
+        fund_dividends=pl.DataFrame(schema={"Formular": pl.String, "Fundart": pl.String}),
         round_amount=False,
         pdf_renderer=write_fake_pdf,
     )
 
     content = md_path.read_text(encoding="utf-8")
-    assert "> **Übertragen Sie `400.00 EUR` in Anlage KAP → Zeile 19**" in content
-    assert "+ Ausländische Zinsen 50.00 EUR" in content
-    assert "  + Aktiengewinne 150.00 EUR (Zeile 20)" in content
-    assert "| Anlage KAP | 19 | Ausländische Kapitalerträge | 400.00 EUR |" in content
+    assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_total} EUR |" in content
+    assert f"| Anlage KAP | 20 | Aktiengewinne | {gains:.2f} EUR |" in content
+    assert "| Anlage KAP | 23 | Aktienverluste | 30.00 EUR |" in content
 
 
-def test_export_elster_mapping_uses_utf8_characters(tmp_path: Path) -> None:
+@pytest.mark.parametrize("year", [2025, 2026, 2024])
+def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: Path, year: int) -> None:
     summary = WithholdingTaxSummary(
         domestic_capital_gains_tax=10.0,
         domestic_solidarity_surcharge=0.55,
@@ -72,19 +75,19 @@ def test_export_elster_mapping_uses_utf8_characters(tmp_path: Path) -> None:
 
     fund_df = pl.DataFrame(
         {
-            "Formular": ["Anlage KAP-INV"],
-            "Fundart": ["equity"],
-            "Bruttobetrag_EUR": [100.0],
+            "Formular": ["Anlage KAP-INV"] * 6,
+            "Fundart": ["equity", "mixed", "mixed", "real_estate", "foreign_real_estate", "other"],
+            "Bruttobetrag_EUR": [100.0, 30.0, 20.0, 60.0, 70.0, 80.0],
         }
     )
 
     md_path = export_elster_mapping(
         output_dir=tmp_path,
-        tax_year=2025,
+        tax_year=year,
         total_domestic_share_dividends=100.0,
         total_foreign_share_dividends=200.0,
         total_interest=50.0,
-        total_fund_dividends=100.0,
+        total_fund_dividends=360.0,
         withholding_tax_summary=summary,
         stock_gains=150.0,
         stock_losses=-30.0,
@@ -97,12 +100,33 @@ def test_export_elster_mapping_uses_utf8_characters(tmp_path: Path) -> None:
 
     # Verify real UTF-8 characters are present
     assert "—" in content
-    assert "→" in content
-    assert "übertragen" in content or "Übertragen" in content
     assert "Kapitalerträge" in content
     assert "Ausschüttungen" in content
-    assert "| Anlage KAP | 20 | Aktiengewinne |" in content
-    assert "| Anlage KAP | 23 | Aktienverluste |" in content
+    assert "Zeile 12" not in content
+    assert "Bruttoausschüttungen insgesamt: 360 EUR" in content
+    if year == 2024:
+        assert "keine ELSTER-Formularzeilen geprüft" in content
+        assert "| Anlage KAP | — | Ausländische Kapitalerträge | 370 EUR |" in content
+        assert "| Anlage KAP-INV | — | Mischfonds | 50 EUR |" in content
+        assert not any(line.split("|")[2].strip().isdigit() for line in content.splitlines() if "| Anlage" in line)
+    else:
+        expected = (18, 19, 20, 23, 37, 38, 41) if year == 2025 else (15, 16, 17, 19, 39, 40, 43)
+        labels = (
+            "Inländische Kapitalerträge",
+            "Ausländische Kapitalerträge",
+            "Aktiengewinne",
+            "Aktienverluste",
+            "Kapitalertragsteuer",
+            "Solidaritätszuschlag",
+            "Anrechenbare ausl. Quellensteuer",
+        )
+        for line, label in zip(expected, labels, strict=True):
+            assert f"| Anlage KAP | {line} | {label} |" in content
+        assert "| Anlage KAP-INV | 4 | Aktienfonds | 100 EUR |" in content
+        assert "| Anlage KAP-INV | 5 | Mischfonds | 50 EUR |" in content
+        assert "| Anlage KAP-INV | 6 | Immobilienfonds | 60 EUR |" in content
+        assert "| Anlage KAP-INV | 7 | Auslands-Immobilienfonds | 70 EUR |" in content
+        assert "| Anlage KAP-INV | 8 | Sonstige Investmentfonds | 80 EUR |" in content
 
     # Verify no HTML entities remain
     assert "&mdash;" not in content

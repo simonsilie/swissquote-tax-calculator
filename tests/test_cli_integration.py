@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import polars as pl
+import pytest
+
 from tests.cli_test_helpers import run_cli
 
 
@@ -134,7 +137,7 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP (Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 95.24 EUR" in result.stdout
+    assert "Anlage KAP (Ausländische Dividenden): 95.24 EUR" in result.stdout
 
 
 def test_domestic_dividend_income_is_reported_gross_of_german_tax() -> None:
@@ -179,12 +182,12 @@ instrument = "fund"
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP-INV (Zeile 4 - Investmentfonds-/ETF-Ausschüttungen): 100.00 EUR" in result.stdout
-    assert "Anlage KAP (Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 0.00 EUR" in result.stdout
+    assert "Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): 100.00 EUR" in result.stdout
+    assert "Anlage KAP (Ausländische Dividenden): 0.00 EUR" in result.stdout
 
 
 def test_summary_combines_foreign_dividends_and_interest_in_line_19() -> None:
-    """Foreign dividends and interest are reported separately under Zeile 19."""
+    """Foreign dividends and interest are shown separately and included in Zeile 19."""
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 31-12-2025 15:57:09;Dividende;Nestle;CH0038863350;40.00;0.00;EUR
 30-06-2025 15:57:09;Zinsen auf Einlagen;;;10.00;0.00;EUR
@@ -203,8 +206,9 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Zeile 19 - Ausländische Kapitalerträge, ausländische Aktien): 40.00 EUR" in result.stdout
-    assert "Zeile 19 - Ausländische Zinsen):   10.00 EUR" in result.stdout
+    assert "Ausländische Dividenden): 40.00 EUR" in result.stdout
+    assert "Ausländische Zinsen):   10.00 EUR" in result.stdout
+    assert "Zeile 19 - Ausländische Kapitalerträge): 50.00 EUR" in result.stdout
 
 
 def test_domestic_tax_position_is_reported_even_when_empty() -> None:
@@ -275,7 +279,7 @@ max_creditable_rate = 0.15
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
-    assert "Nicht in Zeile 41 (fehlende ISIN-Regel oder Bruttobetrag): 14.29 EUR" in result.stdout
+    assert "Nicht klassifiziert (fehlende ISIN-Regel oder Bruttobetrag): 14.29 EUR" in result.stdout
 
 
 def test_invalid_date_format_is_reported_with_row_numbers() -> None:
@@ -367,3 +371,48 @@ def test_negative_amounts_and_swissquote_conventions_parse() -> None:
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "50.00 EUR" in result.stdout  # 250 - 200 realized gain
+
+
+@pytest.mark.parametrize(
+    ("year", "income_prefix", "tax_prefix"), [(2026, "Zeile 16 - ", "Zeile 43 - "), (2024, "", "")]
+)
+def test_cli_uses_only_verified_lines(year: int, income_prefix: str, tax_prefix: str) -> None:
+    csv_content = f"""Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+01-01-{year} 08:44:32;Dividende;US0000000001;90;-10;EUR
+"""
+    result = run_cli(csv_content, ["--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    assert f"Anlage KAP ({income_prefix}Ausländische Kapitalerträge): 100.00 EUR" in result.stdout
+    assert f"Anlage KAP ({tax_prefix}Anrechenbare ausländische Steuern)" in result.stdout
+    if year == 2024:
+        assert "Zeile " not in result.stdout
+
+
+def test_output_details_accepts_integer_quantities_for_dividends_and_sales(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Anzahl;Nettobetrag;Währung
+01-01-2025 08:44:32;Kauf;US0000000001;2;-100;EUR
+02-01-2025 08:44:32;Dividende;US0000000001;2;10;EUR
+03-01-2025 08:44:32;Verkauf;US0000000001;1;60;EUR
+"""
+    result = run_cli(csv_content, ["--output", str(tmp_path)])
+
+    assert result.returncode == 0, result.stderr
+    details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert details.select("Kategorie", "Anzahl").rows() == [("Dividende", 2.0), ("Aktienverkauf", 1.0)]
+
+
+def test_csv_normalizes_both_amount_columns_after_100_plain_rows(tmp_path: Path) -> None:
+    csv_content = (
+        "Datum;Transaktionen;Nettobetrag;Kosten;Währung\n"
+        + "01-01-2025 08:44:32;Dividende;10;0;EUR\n" * 100
+        + "02-01-2025 08:44:32;Dividende;1'234.56;-1'000.25;EUR\n"
+    )
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert details.select("Nettobetrag", "Kosten", "Bruttobetrag_EUR").row(-1) == pytest.approx(
+        (1234.56, -1000.25, 2234.81)
+    )

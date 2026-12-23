@@ -21,6 +21,7 @@ TEILFREISTELLUNG_RATES: dict[str, float] = {
     "equity": 0.30,
     "mixed": 0.15,
     "real_estate": 0.60,
+    "foreign_real_estate": 0.80,
     "other": 0.00,
 }
 
@@ -125,10 +126,8 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
                     }
                 )
 
-        if results:
-            return pl.DataFrame(results)
-        # Empty case: return DataFrame with correct schema but no rows
         return pl.DataFrame(
+            results,
             schema={
                 isin_col_name: pl.String,
                 "source_country": pl.String,
@@ -136,7 +135,7 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
                 "max_creditable_rate": pl.Float64,
                 "instrument": pl.String,
                 "fund_type": pl.String,
-            }
+            },
         )
 
 
@@ -209,7 +208,7 @@ def _load_tax_rule(entry: dict[str, object], identifier: str) -> SecurityTaxRule
     fund_type: str | None = None
     if "fund_type" in entry:
         raw_fund_type = str(entry["fund_type"]).lower()
-        valid_fund_types = {"equity", "mixed", "real_estate", "other"}
+        valid_fund_types = TEILFREISTELLUNG_RATES
         if raw_fund_type not in valid_fund_types:
             raise ValueError(
                 f"Ungültige fund_type-Angabe für {identifier}: {raw_fund_type!r} "
