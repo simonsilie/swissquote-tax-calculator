@@ -15,6 +15,8 @@ from taxes.withholding_tax import (
     DOMESTIC_SHARE_FORM,
     FOREIGN_SHARE_FORM,
     SecurityTaxRules,
+    WithholdingTaxSummary,
+    cancel_domestic_tax_reversals,
     classify_embedded_withholding_taxes,
     classify_standalone_withholding_taxes,
     load_security_tax_rules,
@@ -67,7 +69,15 @@ def evaluate_transactions(
     standalone_transactions, standalone_tax_summary = classify_standalone_withholding_taxes(
         _of_types(tax_year_transactions, WITHHOLDING_TAX_TYPES), rules
     )
-    dividends = _summarize_dividends(_of_types(tax_year_transactions, DIVIDEND_TYPES), standalone_transactions, rules)
+    dividend_transactions, dividend_tax_summary = classify_embedded_withholding_taxes(
+        _of_types(tax_year_transactions, DIVIDEND_TYPES), rules
+    )
+    net_dividends, net_standalone = cancel_domestic_tax_reversals(dividend_transactions, standalone_transactions)
+    if net_dividends is not dividend_transactions:
+        dividend_tax_summary = dividend_tax_summary.with_domestic_amounts(net_dividends)
+    if net_standalone is not standalone_transactions:
+        standalone_tax_summary = standalone_tax_summary.with_domestic_amounts(net_standalone)
+    dividends = _summarize_dividends(net_dividends, net_standalone, dividend_tax_summary, rules)
     interest = _summarize_interest(_of_types(tax_year_transactions, INTEREST_TYPES), rules)
 
     return Result(
@@ -78,7 +88,7 @@ def evaluate_transactions(
         dividends=dividends,
         interest=interest,
         stock_sales=stock_sales,
-        withholding_tax_transactions=standalone_transactions,
+        withholding_tax_transactions=net_standalone,
         standalone_tax_summary=standalone_tax_summary,
         withholding_tax_summary=dividends.tax_summary + interest.tax_summary + standalone_tax_summary,
     )
@@ -155,17 +165,15 @@ def _summarize_stock_sales(
 
 
 def _summarize_dividends(
-    dividends: pl.DataFrame, standalone_taxes: pl.DataFrame, rules: SecurityTaxRules
+    dividends: pl.DataFrame, standalone_taxes: pl.DataFrame, tax_summary: WithholdingTaxSummary, rules: SecurityTaxRules
 ) -> DividendSummary:
-    classified, tax_summary = classify_embedded_withholding_taxes(dividends, rules)
-    tagged = tag_dividend_forms(classified, rules)
+    tagged = tag_dividend_forms(dividends, rules)
     domestic_shares = tagged.filter(pl.col(columns.FORM) == DOMESTIC_SHARE_FORM)
     foreign_shares = tagged.filter(pl.col(columns.FORM) == FOREIGN_SHARE_FORM)
     funds = tagged.filter(pl.col(columns.FORM) == FUND_FORM)
+    capital_gains_tax = pl.col(columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR)
     has_domestic_tax = (
-        pl.col(columns.TAX_TREATMENT) == "domestic"
-        if columns.TAX_TREATMENT in domestic_shares.columns
-        else pl.lit(False)
+        capital_gains_tax > 0 if columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR in domestic_shares else pl.lit(False)
     )
     unresolved = pl.lit(False)
     if columns.ISIN in domestic_shares.columns and not standalone_taxes.is_empty():
@@ -179,7 +187,7 @@ def _summarize_dividends(
         )
         dates = pl.col("_dividend_dates")
         balances = (
-            standalone_taxes.filter(pl.col(columns.TAX_TREATMENT) == "domestic")
+            standalone_taxes.filter(capital_gains_tax != 0)
             .select(isin, date, columns.NET_AMOUNT_EUR)
             .join(dividend_dates, on=columns.ISIN)
             .with_columns(

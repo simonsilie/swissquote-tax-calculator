@@ -192,16 +192,30 @@ def test_separate_domestic_withholding_tax_matches_the_dividend(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("rebooked", [False, True])
-def test_separate_domestic_tax_reversal_reduces_net_withholding(tmp_path: Path, rebooked: bool) -> None:
-    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
-30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
-30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR
-01-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;26.375;EUR
-"""
+@pytest.mark.parametrize("embedded", [False, True])
+def test_separate_domestic_tax_reversal_reduces_net_withholding(tmp_path: Path, rebooked: bool, embedded: bool) -> None:
+    csv_content = "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
+    if embedded:
+        csv_content += "30-06-2026 08:44:32;Dividende;DE0007164600;73.625;-26.375;EUR\n"
+    else:
+        csv_content += (
+            "30-06-2026 08:44:32;Dividende;DE0007164600;100.00;0;EUR\n"
+            "30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
+        )
+    csv_content += "01-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;26.375;0;EUR\n"
     if rebooked:
-        csv_content += "02-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;EUR\n"
+        csv_content += "01-07-2026 13:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
 
-    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+    result = run_cli(
+        csv_content,
+        ["--output", str(tmp_path), "--no-details"],
+        withholding_tax_rules="""[[security]]
+isin = "DE0007164600"
+source_country = "DE"
+tax_treatment = "domestic"
+max_creditable_rate = 0.0
+""",
+    )
 
     assert result.returncode == 0, result.stderr
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")

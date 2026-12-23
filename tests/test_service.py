@@ -4,9 +4,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from taxes.fx_rates import DailyFXRateFetcher
 from taxes.service import TaxConfig, evaluate_transactions
 from taxes.withholding_tax import SecurityTaxRule, SecurityTaxRules
-from tests.fakes import FakeFXRateFetcher
+from tests.fakes import FakeFXRateFetcher, FakeJsonAPI, MemoryFXRateCache
 
 
 def test_rate_source_is_optional_until_calculation() -> None:
@@ -51,6 +52,36 @@ def test_evaluate_transactions_reports_the_selected_tax_year_in_eur() -> None:
     assert result.dividends.total_foreign_shares == pytest.approx(50.0)
     assert result.interest.total == pytest.approx(2.0)
     assert result.withholding_tax_summary.foreign_creditable == pytest.approx(7.5)
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("rebooked", [False, True])
+def test_domestic_tax_reversal_matches_in_booking_currency(embedded: bool, rebooked: bool) -> None:
+    rows = [(datetime(2026, 6, 30, 9), "Dividende", 83.625 if embedded else 110.0, -26.375 if embedded else 0.0)]
+    if not embedded:
+        rows.append((datetime(2026, 6, 30, 12), "Steuerrückbehalt", -26.375, 0.0))
+    rows.append((datetime(2026, 7, 1), "Steuerrückbehalt", 26.375, 0.0))
+    if rebooked:
+        rows.append((datetime(2026, 7, 2), "Steuerrückbehalt", -26.375, 0.0))
+    data = pl.DataFrame(rows, schema=["Datum", "Transaktionen", "Nettobetrag", "Kosten"], orient="row").with_columns(
+        pl.lit("DE0007164600").alias("ISIN"),
+        pl.lit("CHF").alias("Währung"),
+    )
+    fetcher = DailyFXRateFetcher(
+        cache=MemoryFXRateCache({"2026-06-30": {"CHF": 1.10}, "2026-07-01": {"CHF": 1.25}, "2026-07-02": {"CHF": 1.0}}),
+        fetch_json=FakeJsonAPI(),
+        offline=False,
+    )
+    rules = SecurityTaxRules({"DE0007164600": SecurityTaxRule("DE", "domestic", 0.0)})
+    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2026)
+
+    result = evaluate_transactions(data, rules, fetcher, config)
+
+    assert result.withholding_tax_summary.domestic_capital_gains_tax == pytest.approx(25.0 if rebooked else 0.0)
+    assert result.withholding_tax_summary.domestic_solidarity_surcharge == pytest.approx(1.375 if rebooked else 0.0)
+    assert result.dividends.total_domestic_shares_with_tax == pytest.approx(100.0 if rebooked else 0.0)
+    assert result.dividends.total_domestic_shares_without_tax == pytest.approx(0.0 if rebooked else 100.0)
+    assert result.dividends.total_domestic_shares_unresolved == 0.0
 
 
 def test_evaluate_transactions_rejects_sales_of_funds() -> None:
