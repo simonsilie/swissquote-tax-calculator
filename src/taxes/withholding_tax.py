@@ -358,12 +358,15 @@ def classify_embedded_withholding_taxes(
         (pl.col("_gross_income") + pl.col("_raw_tax")).alias("_total_gross"),
     )
 
+    amount_col = (
+        columns.WITHHOLDING_TAX if columns.WITHHOLDING_TAX in dataframe.columns else columns.WITHHOLDING_TAX_EUR
+    )
     # Step 1: Create source country and treatment classification
     df_with_rules = df_with_rules.with_columns(
         # Source country
         pl.col("source_country").alias(columns.SOURCE_COUNTRY),
         # Treatment classification
-        pl.when(pl.col("_raw_tax") == 0)
+        pl.when(pl.col(amount_col).fill_null(0) == 0)
         .then(pl.lit("none"))
         .when(pl.col("tax_treatment").is_null())
         .then(pl.lit("unclassified"))

@@ -24,7 +24,7 @@ def format_unclassified_withholding_tax_warning(
     if warning is None:
         return None
     return (
-        "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): "
+        "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): "
         f"{format_amount(warning.amount, round_amount)}"
     )
 

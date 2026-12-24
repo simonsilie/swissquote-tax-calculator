@@ -6,7 +6,7 @@ from fractions import Fraction
 import polars as pl
 
 from taxes import columns
-from taxes.currency_conversion import sum_eur_amounts
+from taxes.currency_conversion import add_gross_income, sum_eur_amounts
 from taxes.result import DividendSummary, FundDistributionSummary
 from taxes.withholding_tax import (
     DOMESTIC_SHARE_FORM,
@@ -27,6 +27,7 @@ def evaluate_dividends(
     """Classify dividend and standalone taxes, net reversals and assign the remaining charges."""
     standalone_taxes, standalone_tax_summary = classify_standalone_withholding_taxes(standalone_taxes, rules)
     dividends, dividend_tax_summary = classify_embedded_withholding_taxes(dividends, rules)
+    dividends = add_gross_income(dividends)
 
     reversed_rows = _domestic_tax_reversal_rows(dividends, standalone_taxes)
     if reversed_rows:
