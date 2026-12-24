@@ -78,7 +78,6 @@ def evaluate_transactions(
         stock_sales=stock_sales,
         withholding_tax_transactions=standalone_transactions,
         standalone_tax_summary=standalone_tax_summary,
-        withholding_tax_summary=dividends.tax_summary + interest.tax_summary + standalone_tax_summary,
     )
 
 
@@ -133,7 +132,6 @@ def _summarize_stock_sales(
     gain_loss = sales[columns.GAIN_LOSS_EUR]
     return StockSalesSummary(
         transactions=sales,
-        total=sum_amounts(gain_loss),
         gains=sum_amounts(gain_loss.filter(gain_loss > 0)),
         losses=sum_amounts(gain_loss.filter(gain_loss < 0)),
     )

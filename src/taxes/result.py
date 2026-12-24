@@ -16,7 +16,12 @@ from taxes.withholding_tax import WithholdingTaxSummary
 class FundDistributionSummary:
     gross: Amount
     exemption_rate: float | None
-    taxable: Amount | None
+
+    @property
+    def taxable(self) -> Fraction | None:
+        if self.exemption_rate is None:
+            return None
+        return Fraction(self.gross) * (1 - Fraction(str(self.exemption_rate)))
 
 
 @dataclass(frozen=True)
@@ -36,11 +41,14 @@ class DividendSummary:
     funds: pl.DataFrame
     total_domestic_shares: Amount
     total_foreign_shares: Amount
-    total_funds: Amount
     tax_summary: WithholdingTaxSummary
     total_domestic_shares_with_tax: Amount = ZERO
     total_domestic_shares_unresolved: Amount = ZERO
     fund_distributions: dict[str | None, FundDistributionSummary] = field(default_factory=dict)
+
+    @property
+    def total_funds(self) -> Fraction:
+        return sum((Fraction(distribution.gross) for distribution in self.fund_distributions.values()), Fraction())
 
     @property
     def total_domestic_shares_without_tax(self) -> Fraction:
@@ -65,9 +73,12 @@ class StockSalesSummary:
     """Realized stock sales (FIFO) of the tax year, split into gains and losses."""
 
     transactions: pl.DataFrame
-    total: Decimal
     gains: Decimal
     losses: Decimal
+
+    @property
+    def total(self) -> Decimal:
+        return self.gains + self.losses
 
 
 @dataclass(frozen=True)
@@ -92,7 +103,10 @@ class Result:
     stock_sales: StockSalesSummary
     withholding_tax_transactions: pl.DataFrame
     standalone_tax_summary: WithholdingTaxSummary
-    withholding_tax_summary: WithholdingTaxSummary
+
+    @property
+    def withholding_tax_summary(self) -> WithholdingTaxSummary:
+        return self.dividends.tax_summary + self.interest.tax_summary + self.standalone_tax_summary
 
     @property
     def foreign_capital_income(self) -> Fraction:

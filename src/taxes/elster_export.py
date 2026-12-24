@@ -123,11 +123,11 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
             if (
                 distribution is not None
                 and distribution.exemption_rate is not None
-                and distribution.taxable is not None
+                and (taxable := distribution.taxable) is not None
             ):
                 lines.append(
                     f"| Anlage KAP-INV | {line if kap else '—'} | {label} | {fmt(distribution.gross)} |"
-                    f" {distribution.exemption_rate:.0%} | {fmt(distribution.taxable)} |"
+                    f" {distribution.exemption_rate:.0%} | {fmt(taxable)} |"
                 )
         if None in dividends.fund_distributions:
             gross = fmt(dividends.fund_distributions[None].gross)

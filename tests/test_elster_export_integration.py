@@ -49,9 +49,7 @@ def test_zeile_19_matches_results_view(
         result,
         dividends=replace(result.dividends, total_foreign_shares=Decimal(dividends)),
         interest=replace(result.interest, total=Decimal(interest)),
-        stock_sales=replace(
-            result.stock_sales, total=Decimal(gains + losses), gains=Decimal(gains), losses=Decimal(losses)
-        ),
+        stock_sales=replace(result.stock_sales, gains=Decimal(gains), losses=Decimal(losses)),
     )
 
     content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
@@ -59,6 +57,7 @@ def test_zeile_19_matches_results_view(
     )
     view = build_results_view(result, round_amount=round_amount)
 
+    assert view.stock_metrics[-1].value == f"{gains + losses:.2f} EUR"
     assert view.foreign_income_metric.value == f"{expected_total} EUR"
     assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_total} EUR |" in content
     assert f"| Anlage KAP | 20 | Aktiengewinne | {expected_gains} EUR |" in content
@@ -133,15 +132,6 @@ def test_fx_income_rounds_equally_for_single_and_split_bookings(
 
 @pytest.mark.parametrize("year", [2025, 2026, 2024])
 def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: Path, year: int) -> None:
-    summary = WithholdingTaxSummary(
-        domestic_capital_gains_tax=Decimal("10.0"),
-        domestic_solidarity_surcharge=Decimal("0.55"),
-        foreign_creditable=Decimal("15.0"),
-        foreign_excess=Decimal("5.0"),
-        swiss_refundable=Decimal("20.0"),
-        foreign_creditable_by_country=(("US", Decimal(15)),),
-    )
-
     result = sample_result()
     result = replace(
         result,
@@ -150,20 +140,28 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
             result.dividends,
             total_domestic_shares=Decimal("100.0"),
             total_foreign_shares=Decimal("200.0"),
-            total_funds=Decimal("360.0"),
             fund_distributions={
-                "equity": FundDistributionSummary(Decimal("100.0"), 0.30, Decimal("70.0")),
-                "mixed": FundDistributionSummary(Decimal("50.0"), 0.15, Decimal("42.5")),
-                "real_estate": FundDistributionSummary(Decimal("60.0"), 0.60, Decimal("24.0")),
-                "foreign_real_estate": FundDistributionSummary(Decimal("70.0"), 0.80, Decimal("14.0")),
-                "other": FundDistributionSummary(Decimal("80.0"), 0.0, Decimal("80.0")),
+                "equity": FundDistributionSummary(Decimal("100.0"), 0.30),
+                "mixed": FundDistributionSummary(Decimal("50.0"), 0.15),
+                "real_estate": FundDistributionSummary(Decimal("60.0"), 0.60),
+                "foreign_real_estate": FundDistributionSummary(Decimal("70.0"), 0.80),
+                "other": FundDistributionSummary(Decimal("80.0"), 0.0),
             },
         ),
-        interest=replace(result.interest, total=Decimal("50.0")),
-        stock_sales=replace(
-            result.stock_sales, total=Decimal("120.0"), gains=Decimal("150.0"), losses=Decimal("-30.0")
+        interest=replace(
+            result.interest,
+            total=Decimal("50.0"),
+            tax_summary=WithholdingTaxSummary(
+                foreign_creditable=Decimal("7.50"),
+                foreign_creditable_by_country=(("US", Decimal("7.50")),),
+            ),
         ),
-        withholding_tax_summary=summary,
+        stock_sales=replace(result.stock_sales, gains=Decimal("150.0"), losses=Decimal("-30.0")),
+        standalone_tax_summary=WithholdingTaxSummary(
+            domestic=Decimal("10.55"),
+            domestic_capital_gains_tax=Decimal("10.0"),
+            domestic_solidarity_surcharge=Decimal("0.55"),
+        ),
     )
     md_path = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf)
 
@@ -175,6 +173,9 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     assert "Ausschüttungen" in content
     assert "Zeile 12" not in content
     assert "Bruttoausschüttungen insgesamt: 360 EUR" in content
+    assert "| Anrechenbare ausl. Quellensteuer | 15 EUR |" in content
+    assert "| Kapitalertragsteuer | 10 EUR |" in content
+    assert "| Solidaritätszuschlag | 1 EUR |" in content
     if year == 2024:
         assert "keine ELSTER-Formularzeilen geprüft" in content
         assert "| Anlage KAP | — | Ausländische Kapitalerträge | 370 EUR |" in content
