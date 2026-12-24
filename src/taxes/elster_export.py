@@ -1,36 +1,27 @@
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import markdown
-import polars as pl
 from loguru import logger
 
-from taxes import columns
 from taxes.elster_forms import KAP_INV_DISTRIBUTIONS, KAP_LINES
-from taxes.withholding_tax import FUND_FORM, TEILFREISTELLUNG_RATES, WithholdingTaxSummary
+from taxes.reporting import format_amount
+
+if TYPE_CHECKING:
+    from taxes.result import Result
 
 
-def _fmt(value: float, round_amount: bool) -> str:
-    if round_amount:
-        return f"{round(value)} EUR"
-    return f"{value:.2f} EUR"
+def _generate_markdown(output_dir: Path, result: Result) -> Path:
+    tax_year = result.tax_year
+    dividends = result.dividends
+    stock_gains = result.stock_sales.gains
+    stock_losses = abs(result.stock_sales.losses)
+    withholding_tax_summary = result.withholding_tax_summary
 
+    def fmt(value: float) -> str:
+        return format_amount(value, result.config.round_amount)
 
-def _generate_markdown(
-    output_dir: Path,
-    tax_year: int,
-    total_domestic_share_dividends: float,
-    total_foreign_share_dividends: float,
-    total_interest: float,
-    total_fund_dividends: float,
-    withholding_tax_summary: WithholdingTaxSummary,
-    stock_gains: float,
-    stock_losses: float,
-    fund_dividends: pl.DataFrame,
-    round_amount: bool,
-    total_domestic_share_dividends_with_tax: float,
-    total_domestic_share_dividends_unresolved: float,
-) -> Path:
     kap = KAP_LINES.get(tax_year)
     lines = [f"# ELSTER Tax Mapping Guide — Steuerjahr {tax_year}", ""]
     if kap is None:
@@ -38,7 +29,6 @@ def _generate_markdown(
     else:
         lines.extend(["> Die Beträge stehen bei den zugehörigen ELSTER-Formularzeilen.", ""])
 
-    foreign_income = total_foreign_share_dividends + total_interest + stock_gains + stock_losses
     lines.extend(
         [
             "## Anlage KAP — Kapitalerträge und Steuerabzugsbeträge",
@@ -47,22 +37,20 @@ def _generate_markdown(
             "|----------|-------|-------------|--------|",
         ]
     )
-    if total_domestic_share_dividends_with_tax:
+    if dividends.total_domestic_shares_with_tax:
         line = kap.income_with_domestic_tax if kap else "—"
-        amount = _fmt(total_domestic_share_dividends_with_tax, round_amount)
+        amount = fmt(dividends.total_domestic_shares_with_tax)
         lines.append(f"| Anlage KAP | {line} | Kapitalerträge mit inländischem Steuerabzug | {amount} |")
 
     entries = (
         (
             kap.domestic_income if kap else None,
             "Inländische Kapitalerträge ohne inländischen Steuerabzug",
-            total_domestic_share_dividends
-            - total_domestic_share_dividends_with_tax
-            - total_domestic_share_dividends_unresolved,
+            dividends.total_domestic_shares_without_tax,
         ),
-        (kap.foreign_income if kap else None, "Ausländische Kapitalerträge", foreign_income),
+        (kap.foreign_income if kap else None, "Ausländische Kapitalerträge", result.foreign_capital_income),
         (kap.stock_gains if kap else None, "Aktiengewinne", stock_gains),
-        (kap.stock_losses if kap else None, "Aktienverluste", abs(stock_losses)),
+        (kap.stock_losses if kap else None, "Aktienverluste", stock_losses),
         (
             kap.capital_gains_tax if kap else None,
             "Kapitalertragsteuer",
@@ -80,32 +68,32 @@ def _generate_markdown(
         ),
     )
     for line, label, amount in entries:
-        lines.append(f"| Anlage KAP | {line or '—'} | {label} | {_fmt(amount, round_amount)} |")
+        lines.append(f"| Anlage KAP | {line or '—'} | {label} | {fmt(amount)} |")
 
-    if total_domestic_share_dividends_unresolved:
-        amount = _fmt(total_domestic_share_dividends_unresolved, round_amount)
+    if dividends.total_domestic_shares_unresolved:
+        amount = fmt(dividends.total_domestic_shares_unresolved)
         lines.append(f"| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | {amount} |")
 
     lines.extend(
         [
             "",
-            f"Ausländische Kapitalerträge = Dividenden {_fmt(total_foreign_share_dividends, round_amount)}"
-            f" + Ausländische Zinsen {_fmt(total_interest, round_amount)}"
-            f" + Aktiengewinne {_fmt(stock_gains, round_amount)}"
-            f" − Aktienverluste {_fmt(abs(stock_losses), round_amount)}.",
+            f"Ausländische Kapitalerträge = Dividenden {fmt(dividends.total_foreign_shares)}"
+            f" + Ausländische Zinsen {fmt(result.interest.total)}"
+            f" + Aktiengewinne {fmt(stock_gains)}"
+            f" − Aktienverluste {fmt(stock_losses)}.",
             "",
         ]
     )
     if withholding_tax_summary.foreign_creditable_by_country:
         lines.extend(["| Land | Anrechenbare Quellensteuer |", "|------|---------------------------|"])
         for country, amount in withholding_tax_summary.foreign_creditable_by_country:
-            lines.append(f"| {country} | {_fmt(amount, round_amount)} |")
+            lines.append(f"| {country} | {fmt(amount)} |")
         lines.append("")
 
     if withholding_tax_summary.foreign_excess > 0:
         lines.extend(
             [
-                f"**Nicht anrechenbarer Steuerüberhang:** {_fmt(withholding_tax_summary.foreign_excess, round_amount)}",
+                f"**Nicht anrechenbarer Steuerüberhang:** {fmt(withholding_tax_summary.foreign_excess)}",
                 "",
             ]
         )
@@ -114,16 +102,11 @@ def _generate_markdown(
         [
             "## Anlage KAP-INV — Ausschüttungen vor Teilfreistellung",
             "",
-            f"Bruttoausschüttungen insgesamt: {_fmt(total_fund_dividends, round_amount)}",
+            f"Bruttoausschüttungen insgesamt: {fmt(dividends.total_funds)}",
             "",
         ]
     )
-    fund_totals: dict[str | None, float] = {}
-    for row in fund_dividends.filter(pl.col(columns.FORM) == FUND_FORM).iter_rows(named=True):
-        fund_type = row[columns.FUND_TYPE]
-        fund_totals[fund_type] = fund_totals.get(fund_type, 0.0) + float(row[columns.GROSS_AMOUNT_EUR] or 0.0)
-
-    if fund_totals:
+    if dividends.fund_distributions:
         lines.extend(
             [
                 "| Formular | Zeile | Fondsart | Bruttoausschüttung | Teilfreistellung | Steuerpflichtig |",
@@ -131,15 +114,18 @@ def _generate_markdown(
             ]
         )
         for fund_type, (line, label) in KAP_INV_DISTRIBUTIONS.items():
-            if fund_type in fund_totals:
-                gross = fund_totals[fund_type]
-                rate = TEILFREISTELLUNG_RATES[fund_type]
+            distribution = dividends.fund_distributions.get(fund_type)
+            if (
+                distribution is not None
+                and distribution.exemption_rate is not None
+                and distribution.taxable is not None
+            ):
                 lines.append(
-                    f"| Anlage KAP-INV | {line if kap else '—'} | {label} | {_fmt(gross, round_amount)} |"
-                    f" {rate:.0%} | {_fmt(gross * (1 - rate), round_amount)} |"
+                    f"| Anlage KAP-INV | {line if kap else '—'} | {label} | {fmt(distribution.gross)} |"
+                    f" {distribution.exemption_rate:.0%} | {fmt(distribution.taxable)} |"
                 )
-        if None in fund_totals:
-            gross = _fmt(fund_totals[None], round_amount)
+        if None in dividends.fund_distributions:
+            gross = fmt(dividends.fund_distributions[None].gross)
             lines.append(f"| Anlage KAP-INV | — | Fondsart ungeklärt | {gross} | — | — |")
         lines.append("")
 
@@ -147,7 +133,7 @@ def _generate_markdown(
     if withholding_tax_summary.swiss_refundable > 0:
         lines.extend(
             [
-                f"> **Rückforderbarer Betrag: `{_fmt(withholding_tax_summary.swiss_refundable, round_amount)}`**",
+                f"> **Rückforderbarer Betrag: `{fmt(withholding_tax_summary.swiss_refundable)}`**",
                 "",
                 "Die Schweizer Verrechnungssteuer wird bei Schweizer Titeln (CH-ISIN) mit 35% auf"
                 " Ausschüttungen erhoben. Davon sind gemäß DBA Schweiz-Deutschland"
@@ -220,19 +206,8 @@ def _md_to_html(markdown_text: str) -> str:
 
 def export_elster_mapping(
     output_dir: Path,
-    tax_year: int,
-    total_domestic_share_dividends: float,
-    total_foreign_share_dividends: float,
-    total_interest: float,
-    total_fund_dividends: float,
-    withholding_tax_summary: WithholdingTaxSummary,
-    stock_gains: float,
-    stock_losses: float,
-    fund_dividends: pl.DataFrame,
-    round_amount: bool,
+    result: Result,
     *,
-    total_domestic_share_dividends_with_tax: float = 0.0,
-    total_domestic_share_dividends_unresolved: float = 0.0,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate an ELSTER form mapping guide as Markdown and PDF.
@@ -240,21 +215,7 @@ def export_elster_mapping(
     The output file ``tax_summary_elster.md`` lists amounts with form lines for verified tax years.
     ``pdf_renderer`` can replace the native renderer without changing Markdown generation.
     """
-    md_path = _generate_markdown(
-        output_dir=output_dir,
-        tax_year=tax_year,
-        total_domestic_share_dividends=total_domestic_share_dividends,
-        total_foreign_share_dividends=total_foreign_share_dividends,
-        total_interest=total_interest,
-        total_fund_dividends=total_fund_dividends,
-        withholding_tax_summary=withholding_tax_summary,
-        stock_gains=stock_gains,
-        stock_losses=stock_losses,
-        fund_dividends=fund_dividends,
-        round_amount=round_amount,
-        total_domestic_share_dividends_with_tax=total_domestic_share_dividends_with_tax,
-        total_domestic_share_dividends_unresolved=total_domestic_share_dividends_unresolved,
-    )
+    md_path = _generate_markdown(output_dir, result)
 
     _generate_pdf(md_path, pdf_renderer)
 

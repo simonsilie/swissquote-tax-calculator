@@ -270,22 +270,7 @@ def export_summary(
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate the ELSTER mapping files."""
-    return export_elster_mapping(
-        output_dir=output_dir,
-        tax_year=result.tax_year,
-        total_domestic_share_dividends=result.dividends.total_domestic_shares,
-        total_domestic_share_dividends_with_tax=result.dividends.total_domestic_shares_with_tax,
-        total_domestic_share_dividends_unresolved=result.dividends.total_domestic_shares_unresolved,
-        total_foreign_share_dividends=result.dividends.total_foreign_shares,
-        total_interest=result.interest.total,
-        total_fund_dividends=result.dividends.total_funds,
-        withholding_tax_summary=result.withholding_tax_summary,
-        stock_gains=result.stock_sales.gains,
-        stock_losses=result.stock_sales.losses,
-        fund_dividends=result.dividends.funds,
-        round_amount=result.config.round_amount,
-        pdf_renderer=pdf_renderer,
-    )
+    return export_elster_mapping(output_dir, result, pdf_renderer=pdf_renderer)
 
 
 def summary_downloads(

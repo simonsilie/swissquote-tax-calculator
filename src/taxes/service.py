@@ -7,13 +7,14 @@ from loguru import logger
 from taxes import columns
 from taxes.currency_conversion import apply_fx_rates_daily
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
-from taxes.result import DividendSummary, InterestSummary, Result, StockSalesSummary
+from taxes.result import DividendSummary, FundDistributionSummary, InterestSummary, Result, StockSalesSummary
 from taxes.stock_sales import calculate_realized_stock_results
 from taxes.transactions import detect_tax_year, load_csv
 from taxes.withholding_tax import (
     FUND_FORM,
     DOMESTIC_SHARE_FORM,
     FOREIGN_SHARE_FORM,
+    TEILFREISTELLUNG_RATES,
     SecurityTaxRules,
     WithholdingTaxSummary,
     cancel_domestic_tax_reversals,
@@ -209,6 +210,15 @@ def _summarize_dividends(
         unresolved = ambiguous & ~has_domestic_tax
         has_domestic_tax |= has_charge & ~ambiguous
 
+    fund_totals: dict[str | None, float] = {}
+    for fund_type, gross in funds.select(columns.FUND_TYPE, columns.GROSS_AMOUNT_EUR).iter_rows():
+        fund_totals[fund_type] = fund_totals.get(fund_type, 0.0) + float(gross or 0.0)
+    fund_distributions = {}
+    for fund_type, gross in fund_totals.items():
+        rate = TEILFREISTELLUNG_RATES[fund_type] if fund_type is not None else None
+        taxable = gross * (1 - rate) if rate is not None else None
+        fund_distributions[fund_type] = FundDistributionSummary(gross, rate, taxable)
+
     return DividendSummary(
         transactions=tagged,
         domestic_shares=domestic_shares,
@@ -220,6 +230,7 @@ def _summarize_dividends(
         total_foreign_shares=_gross_total(foreign_shares),
         total_funds=_gross_total(funds),
         tax_summary=tax_summary,
+        fund_distributions=fund_distributions,
     )
 
 
