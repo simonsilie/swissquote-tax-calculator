@@ -4,6 +4,8 @@
 
 CSV amounts and rates use 12 decimal places. For income totals and the net totals of separate tax bookings, transactions at the same rate are summed in the booking currency. The converted subtotals are combined as exact fractions that retain repeating digits until display rounding. Transaction tables show individual EUR conversions with 12 decimal places.
 
+Withholding tax summaries use the original booking amounts and each booking's exchange rate. For each dividend or interest payment with foreign withholding, the credit is the smaller of the tax withheld and the gross income multiplied by that payment's `max_creditable_rate`, calculated in the booking currency. The credit and excess are converted to EUR as exact fractions. The overall totals, country breakdown, Swiss refundable excess, domestic tax and its components, and unclassified tax amounts retain that precision until display rounding. Transaction-level tax columns use fixed-precision EUR amounts.
+
 FIFO rounds EUR proceeds and cost allocations to cents using `ROUND_HALF_UP` and retains those cents through aggregation. The CLI, Streamlit, and ELSTER report use half-even rounding for display, to cents by default or to whole euros when selected. At 1.20 USD per EUR, 0.60 USD converts to €0.50 and rounds to €0 whether booked once or in three payments of 0.20 USD.
 
 ## Withholding tax rules
