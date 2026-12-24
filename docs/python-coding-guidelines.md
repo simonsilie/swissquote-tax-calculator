@@ -31,6 +31,8 @@
 - Pytest applies the `integration` marker to these names, including tests written with the standard library's `unittest`.
 - Run isolated unit tests with `uv run --locked pytest -m "not integration"` and integration tests with `uv run --locked pytest -m integration`.
 - Run both suites with `uv run --locked pytest`.
+- Integration tests run without personal configuration or external services. They use temporary directories and either offline exchange rates or injected network responses.
+- Export tests exercise the export flow with a fake PDF renderer. Visual verification of the generated PDFs requires the native renderer.
 
 ## Required checks
 
