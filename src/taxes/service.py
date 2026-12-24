@@ -5,9 +5,10 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
-from taxes.currency_conversion import apply_fx_rates_daily
+from taxes.currency_conversion import convert_to_eur, sum_eur_amounts
 from taxes.dividends import evaluate_dividends
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
+from taxes.money import AMOUNT_DTYPE, sum_amounts
 from taxes.result import InterestSummary, Result, StockSalesSummary
 from taxes.stock_sales import calculate_realized_stock_results
 from taxes.transactions import detect_tax_year, load_csv
@@ -54,7 +55,12 @@ def evaluate_transactions(
     tax_year = detect_tax_year(transactions, config.tax_year)
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {tax_year} ===")
     transactions = transactions.filter(pl.col(columns.DATE).dt.year() <= tax_year)
-    transactions = _convert_to_eur(transactions, fetcher)
+    transactions = transactions.with_columns(
+        pl.col(column).cast(AMOUNT_DTYPE)
+        for column in (columns.NET_AMOUNT, columns.WITHHOLDING_TAX)
+        if column in transactions.schema and transactions.schema[column] != AMOUNT_DTYPE
+    )
+    transactions = convert_to_eur(transactions, fetcher)
     _reject_fund_sales(transactions, rules)
     stock_sales = _summarize_stock_sales(transactions, tax_year)
 
@@ -86,19 +92,6 @@ def _load_rules(path: Path | None) -> SecurityTaxRules:
         return load_security_tax_rules(path)
     except ValueError as error:
         raise ValueError(f"Fehler beim Laden der Quellensteuer-Regeln: {error}") from error
-
-
-def _convert_to_eur(transactions: pl.DataFrame, fetcher: FXRateFetcher) -> pl.DataFrame:
-    """Add the net, withholding-tax and gross EUR amounts."""
-    converted = apply_fx_rates_daily(transactions, fetcher, columns.NET_AMOUNT, columns.NET_AMOUNT_EUR)
-    if columns.WITHHOLDING_TAX not in converted.columns:
-        return converted.with_columns(pl.col(columns.NET_AMOUNT_EUR).alias(columns.GROSS_AMOUNT_EUR))
-    converted = apply_fx_rates_daily(converted, fetcher, columns.WITHHOLDING_TAX, columns.WITHHOLDING_TAX_EUR)
-    return converted.with_columns(
-        (pl.col(columns.NET_AMOUNT_EUR) + pl.col(columns.WITHHOLDING_TAX_EUR).abs().fill_null(0.0)).alias(
-            columns.GROSS_AMOUNT_EUR
-        )
-    )
 
 
 def _of_types(transactions: pl.DataFrame, transaction_types: list[str]) -> pl.DataFrame:
@@ -143,14 +136,14 @@ def _summarize_stock_sales(
     gain_loss = sales[columns.GAIN_LOSS_EUR]
     return StockSalesSummary(
         transactions=sales,
-        total=float(gain_loss.sum()),
-        gains=float(gain_loss.filter(gain_loss > 0).sum()),
-        losses=float(gain_loss.filter(gain_loss < 0).sum()),
+        total=sum_amounts(gain_loss),
+        gains=sum_amounts(gain_loss.filter(gain_loss > 0)),
+        losses=sum_amounts(gain_loss.filter(gain_loss < 0)),
     )
 
 
 def _summarize_interest(interest: pl.DataFrame, rules: SecurityTaxRules) -> InterestSummary:
     classified, tax_summary = classify_embedded_withholding_taxes(interest, rules)
     return InterestSummary(
-        transactions=classified, total=float(classified[columns.GROSS_AMOUNT_EUR].sum()), tax_summary=tax_summary
+        transactions=classified, total=sum_eur_amounts(classified, columns.GROSS_AMOUNT_EUR), tax_summary=tax_summary
     )

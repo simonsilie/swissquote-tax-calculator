@@ -1,12 +1,14 @@
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from taxes.elster_export import export_elster_mapping
-from taxes.presenter import build_results_view, export_summary
+from taxes.presenter import build_details_view, build_results_view, export_summary
 from taxes.result import FundDistributionSummary
+from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
-from tests.fakes import write_fake_pdf
+from tests.fakes import FakeFXRateFetcher, write_fake_pdf
 from tests.result_helpers import sample_result
 
 
@@ -27,17 +29,16 @@ def test_pdf_failure_propagates_to_export_caller(tmp_path: Path, error: Exceptio
 @pytest.mark.parametrize(
     ("dividends", "interest", "gains", "losses", "round_amount", "expected_total", "expected_gains", "expected_losses"),
     [
-        (200.0, 50.0, 150.0, -30.0, False, "370.00", "150.00", "30.00"),
-        (0.0, 0.0, 0.0, -30.0, False, "-30.00", "0.00", "30.00"),
-        (0.01, 0.0, 2.12, -1.63, True, "1", "2", "2"),
+        (200, 50, 150, -30, False, "370.00", "150.00", "30.00"),
+        (0, 0, 0, -30, False, "-30.00", "0.00", "30.00"),
     ],
 )
 def test_zeile_19_matches_results_view(
     tmp_path: Path,
-    dividends: float,
-    interest: float,
-    gains: float,
-    losses: float,
+    dividends: int,
+    interest: int,
+    gains: int,
+    losses: int,
     round_amount: bool,
     expected_total: str,
     expected_gains: str,
@@ -46,9 +47,11 @@ def test_zeile_19_matches_results_view(
     result = sample_result()
     result = replace(
         result,
-        dividends=replace(result.dividends, total_foreign_shares=dividends),
-        interest=replace(result.interest, total=interest),
-        stock_sales=replace(result.stock_sales, total=gains + losses, gains=gains, losses=losses),
+        dividends=replace(result.dividends, total_foreign_shares=Decimal(dividends)),
+        interest=replace(result.interest, total=Decimal(interest)),
+        stock_sales=replace(
+            result.stock_sales, total=Decimal(gains + losses), gains=Decimal(gains), losses=Decimal(losses)
+        ),
     )
 
     content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
@@ -62,15 +65,81 @@ def test_zeile_19_matches_results_view(
     assert f"| Anlage KAP | 23 | Aktienverluste | {expected_losses} EUR |" in content
 
 
+@pytest.mark.parametrize(
+    "transactions",
+    [
+        "03-01-2025 09:00:00;Dividende;US0000000001;;0.50;EUR\n",
+        (
+            "01-01-2025 09:00:00;Kauf;US0000000001;2;-20.00;EUR\n"
+            "02-01-2025 09:00:00;Verkauf;US0000000001;1;12.12;EUR\n"
+            "03-01-2025 09:00:00;Verkauf;US0000000001;1;8.37;EUR\n"
+            "04-01-2025 09:00:00;Dividende;US0000000001;;0.01;EUR\n"
+        ),
+    ],
+    ids=["dividend", "dividend-and-stock-sales"],
+)
+def test_half_euro_rounds_identically_for_equivalent_csv_totals(tmp_path: Path, transactions: str) -> None:
+    csv_file = tmp_path / "transactions.csv"
+    csv_file.write_text("Datum;Transaktionen;ISIN;Anzahl;Nettobetrag;Währung\n" + transactions, encoding="latin1")
+
+    result = calculate_taxes(TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"EUR": 1.0})))
+    view = build_results_view(result, round_amount=True)
+    content = export_summary(result, tmp_path, round_amount=True, pdf_renderer=write_fake_pdf).read_text(
+        encoding="utf-8"
+    )
+
+    assert result.foreign_capital_income == Decimal("0.50")
+    assert view.foreign_income_metric.value == "0 EUR"
+    assert "| Anlage KAP | 19 | Ausländische Kapitalerträge | 0 EUR |" in content
+
+
+@pytest.mark.parametrize(
+    ("single_amount", "split_amount", "count", "round_amount", "exact_total", "expected"),
+    [
+        ("0.60", "0.20", 3, True, "0.50", "0 EUR"),
+        ("0.09", "0.01", 9, False, "0.075", "0.08 EUR"),
+        ("0.600000000003", "0.200000000001", 3, True, "0.5000000000025", "1 EUR"),
+        ("0.089999999991", "0.009999999999", 9, False, "0.0749999999925", "0.07 EUR"),
+    ],
+)
+def test_fx_income_rounds_equally_for_single_and_split_bookings(
+    tmp_path: Path,
+    single_amount: str,
+    split_amount: str,
+    count: int,
+    round_amount: bool,
+    exact_total: str,
+    expected: str,
+) -> None:
+    csv_file = tmp_path / "transactions.csv"
+    config = TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"USD": 1.2}))
+
+    for amounts in ([single_amount], [split_amount] * count):
+        rows = [f"03-01-2025 09:00:00;Dividende;US0000000001;{amount};USD\n" for amount in amounts]
+        csv_file.write_text("Datum;Transaktionen;ISIN;Nettobetrag;Währung\n" + "".join(rows), encoding="latin1")
+
+        result = calculate_taxes(config)
+        view = build_results_view(result, round_amount=round_amount)
+        details = build_details_view(result, round_amount=round_amount)
+        content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
+            encoding="utf-8"
+        )
+
+        assert result.foreign_capital_income == Decimal(exact_total)
+        assert view.foreign_income_metric.value == expected
+        assert details.tabs[0].total == f"Summe: {expected}"
+        assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected} |" in content
+
+
 @pytest.mark.parametrize("year", [2025, 2026, 2024])
 def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: Path, year: int) -> None:
     summary = WithholdingTaxSummary(
-        domestic_capital_gains_tax=10.0,
-        domestic_solidarity_surcharge=0.55,
-        foreign_creditable=15.0,
-        foreign_excess=5.0,
-        swiss_refundable=20.0,
-        foreign_creditable_by_country=(("US", 15.0),),
+        domestic_capital_gains_tax=Decimal("10.0"),
+        domestic_solidarity_surcharge=Decimal("0.55"),
+        foreign_creditable=Decimal("15.0"),
+        foreign_excess=Decimal("5.0"),
+        swiss_refundable=Decimal("20.0"),
+        foreign_creditable_by_country=(("US", Decimal(15)),),
     )
 
     result = sample_result()
@@ -79,19 +148,21 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
         tax_year=year,
         dividends=replace(
             result.dividends,
-            total_domestic_shares=100.0,
-            total_foreign_shares=200.0,
-            total_funds=360.0,
+            total_domestic_shares=Decimal("100.0"),
+            total_foreign_shares=Decimal("200.0"),
+            total_funds=Decimal("360.0"),
             fund_distributions={
-                "equity": FundDistributionSummary(100.0, 0.30, 70.0),
-                "mixed": FundDistributionSummary(50.0, 0.15, 42.5),
-                "real_estate": FundDistributionSummary(60.0, 0.60, 24.0),
-                "foreign_real_estate": FundDistributionSummary(70.0, 0.80, 14.0),
-                "other": FundDistributionSummary(80.0, 0.0, 80.0),
+                "equity": FundDistributionSummary(Decimal("100.0"), 0.30, Decimal("70.0")),
+                "mixed": FundDistributionSummary(Decimal("50.0"), 0.15, Decimal("42.5")),
+                "real_estate": FundDistributionSummary(Decimal("60.0"), 0.60, Decimal("24.0")),
+                "foreign_real_estate": FundDistributionSummary(Decimal("70.0"), 0.80, Decimal("14.0")),
+                "other": FundDistributionSummary(Decimal("80.0"), 0.0, Decimal("80.0")),
             },
         ),
-        interest=replace(result.interest, total=50.0),
-        stock_sales=replace(result.stock_sales, total=120.0, gains=150.0, losses=-30.0),
+        interest=replace(result.interest, total=Decimal("50.0")),
+        stock_sales=replace(
+            result.stock_sales, total=Decimal("120.0"), gains=Decimal("150.0"), losses=Decimal("-30.0")
+        ),
         withholding_tax_summary=summary,
     )
     md_path = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf)

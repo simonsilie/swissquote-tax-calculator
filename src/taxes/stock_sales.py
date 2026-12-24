@@ -4,6 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import polars as pl
 
 from taxes import columns
+from taxes.money import AMOUNT_DTYPE
 
 
 # Precision for share quantities (8 decimal places = 0.00000001 shares)
@@ -13,7 +14,7 @@ AMOUNT_PRECISION = Decimal("0.01")
 QUANTITY_ZERO = Decimal("0")
 
 
-def _to_decimal(value: float | int | str | None, precision: Decimal = QUANTITY_PRECISION) -> Decimal:
+def _to_decimal(value: Decimal | float | int | str | None, precision: Decimal = QUANTITY_PRECISION) -> Decimal:
     """Safely convert a value to Decimal, treating None as 0.
 
     Converts via ``str`` first so that binary floating-point artifacts
@@ -43,12 +44,12 @@ def calculate_realized_stock_results(
             the FIFO lot inventory is insufficient for a sale.
     """
     result_schema = {
-        columns.DATE: pl.Datetime,
+        columns.DATE: dataframe.schema.get(columns.DATE, pl.Datetime),
         columns.ISIN: pl.String,
         columns.QUANTITY: pl.Float64,
-        columns.SALE_PROCEEDS_EUR: pl.Float64,
-        columns.ACQUISITION_COST_EUR: pl.Float64,
-        columns.GAIN_LOSS_EUR: pl.Float64,
+        columns.SALE_PROCEEDS_EUR: AMOUNT_DTYPE,
+        columns.ACQUISITION_COST_EUR: AMOUNT_DTYPE,
+        columns.GAIN_LOSS_EUR: AMOUNT_DTYPE,
     }
     security_transactions = dataframe.filter(pl.col(columns.TRANSACTION_TYPE).is_in(purchase_types + sale_types))
     if security_transactions.is_empty():
@@ -108,10 +109,10 @@ def calculate_realized_stock_results(
                 columns.DATE: transaction[columns.DATE],
                 columns.ISIN: isin,
                 columns.QUANTITY: float(quantity),
-                columns.SALE_PROCEEDS_EUR: float(proceeds_eur),
-                columns.ACQUISITION_COST_EUR: float(acquisition_cost_eur),
-                columns.GAIN_LOSS_EUR: float(_round_decimal(proceeds_eur - acquisition_cost_eur, AMOUNT_PRECISION)),
+                columns.SALE_PROCEEDS_EUR: proceeds_eur,
+                columns.ACQUISITION_COST_EUR: acquisition_cost_eur,
+                columns.GAIN_LOSS_EUR: _round_decimal(proceeds_eur - acquisition_cost_eur, AMOUNT_PRECISION),
             }
         )
 
-    return pl.DataFrame(results) if results else pl.DataFrame(schema=result_schema)
+    return pl.DataFrame(results, schema=result_schema)

@@ -4,6 +4,7 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
+from taxes.money import AMOUNT_DTYPE
 
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
@@ -56,9 +57,9 @@ def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
         dataframe = dataframe.with_row_index(_CSV_ROW, offset=_ROW_NUMBER_OFFSET).filter(
             pl.col(columns.DATE).dt.year() <= tax_year
         )
-    dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT)
-    dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX)
-    dataframe = _parse_numeric_column(dataframe, columns.QUANTITY)
+    dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT, AMOUNT_DTYPE)
+    dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX, AMOUNT_DTYPE)
+    dataframe = _parse_numeric_column(dataframe, columns.QUANTITY, pl.Float64())
     validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
     return dataframe.drop(_CSV_ROW) if tax_year is not None else dataframe
@@ -83,8 +84,8 @@ def _validate_and_parse_dates(dataframe: pl.DataFrame, date_col: str) -> pl.Data
     return dataframe.with_columns(parsed_dates.alias(date_col))
 
 
-def _parse_numeric_column(dataframe: pl.DataFrame, column: str) -> pl.DataFrame:
-    """Parse a CSV column to Float64, reporting invalid values with line numbers.
+def _parse_numeric_column(dataframe: pl.DataFrame, column: str, dtype: pl.DataType) -> pl.DataFrame:
+    """Parse a numeric CSV column, reporting invalid values with line numbers.
 
     String values are normalized (thousand separators, decimal commas) before a
     non-strict cast. An empty cell becomes null (reported later as a missing
@@ -94,18 +95,17 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str) -> pl.DataFrame:
     if column not in dataframe.columns:
         return dataframe
 
-    dtype = dataframe.schema[column]
-    if dtype != pl.String:
-        return dataframe.with_columns(pl.col(column).cast(pl.Float64).alias(column))
+    if dataframe.schema[column] != pl.String:
+        return dataframe.with_columns(pl.col(column).cast(dtype).alias(column))
 
     raw = pl.col(column).str.strip_chars()
     cleaned = raw.str.replace_all(",", ".").str.replace_all("'", "")
     numeric = (
         pl.when(cleaned.is_null() | (cleaned == ""))
-        .then(pl.lit(None, dtype=pl.Float64))
+        .then(pl.lit(None, dtype=dtype))
         .when(cleaned == "-")
-        .then(pl.lit(0.0))
-        .otherwise(cleaned.cast(pl.Float64, strict=False))
+        .then(pl.lit(0, dtype=dtype))
+        .otherwise(cleaned.cast(dtype, strict=False))
     )
     candidate = dataframe.with_columns(numeric.alias(column))
 

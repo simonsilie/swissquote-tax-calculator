@@ -1,4 +1,5 @@
 from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 
@@ -71,7 +72,9 @@ def test_results_view_omits_the_withholding_section_without_tax_data() -> None:
 
 def test_results_view_warns_about_unclassified_withholding_tax() -> None:
     result = sample_result()
-    result = replace(result, withholding_tax_summary=replace(result.withholding_tax_summary, unclassified=14.29))
+    result = replace(
+        result, withholding_tax_summary=replace(result.withholding_tax_summary, unclassified=Decimal("14.29"))
+    )
 
     withholding = build_results_view(result, round_amount=True).withholding_tax
 

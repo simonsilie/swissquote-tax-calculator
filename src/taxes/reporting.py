@@ -1,17 +1,21 @@
+from fractions import Fraction
 from pathlib import Path
 
 import polars as pl
 from loguru import logger
 
 from taxes import columns
+from taxes.currency_conversion import FX_RATE, sum_eur_amounts
+from taxes.money import Amount
 from taxes.result import UnclassifiedWithholdingTaxWarning
 
 
-def format_amount(value: float, round_amount: bool) -> str:
-    """Format a Euro amount for display, optionally rounding to whole Euros."""
+def format_amount(value: Amount, round_amount: bool) -> str:
+    """Format a Euro amount using half-even rounding to cents or whole euros."""
+    exact = Fraction(value)
     if round_amount:
-        return f"{round(value)} EUR"
-    return f"{value:.2f} EUR"
+        return f"{round(exact)} EUR"
+    return f"{exact:.2f} EUR"
 
 
 def format_unclassified_withholding_tax_warning(
@@ -43,7 +47,7 @@ def print_section(
         tbl_hide_dataframe_shape=True,
     ):
         logger.info("\n{}", dataframe.select(display_columns))
-    total = float(dataframe[amount_col].sum())
+    total = sum_eur_amounts(dataframe, amount_col)
     logger.info(f"Summe: {format_amount(total, round_amount)}")
 
 
@@ -67,4 +71,4 @@ def export_details(
         ],
         how="diagonal",
     )
-    output_dataframe.write_csv(path, separator=";")
+    output_dataframe.drop(FX_RATE, strict=False).write_csv(path, separator=";")

@@ -1,6 +1,7 @@
 """Classify withholding taxes using explicit ISIN-based tax rules."""
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from pathlib import Path
 import tomllib
 
@@ -8,10 +9,11 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
+from taxes.money import AMOUNT_DTYPE, ZERO, sum_amounts
 
 from typing import overload
 
-CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER = 1.055
+CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER = Decimal("1.055")
 
 FUND_FORM = "Anlage KAP-INV"
 DOMESTIC_SHARE_FORM = "Anlage KAP inländisch"
@@ -138,14 +140,14 @@ class SecurityTaxRules(dict[str, SecurityTaxRule]):
 class WithholdingTaxSummary:
     """Amounts split by their German tax treatment."""
 
-    foreign_creditable: float = 0.0
-    foreign_excess: float = 0.0
-    domestic: float = 0.0
-    domestic_capital_gains_tax: float = 0.0
-    domestic_solidarity_surcharge: float = 0.0
-    unclassified: float = 0.0
-    foreign_creditable_by_country: tuple[tuple[str, float], ...] = ()
-    swiss_refundable: float = 0.0
+    foreign_creditable: Decimal = ZERO
+    foreign_excess: Decimal = ZERO
+    domestic: Decimal = ZERO
+    domestic_capital_gains_tax: Decimal = ZERO
+    domestic_solidarity_surcharge: Decimal = ZERO
+    unclassified: Decimal = ZERO
+    foreign_creditable_by_country: tuple[tuple[str, Decimal], ...] = ()
+    swiss_refundable: Decimal = ZERO
 
     def __add__(self, other: "WithholdingTaxSummary") -> "WithholdingTaxSummary":
         """Combine summaries from distinct transaction categories."""
@@ -160,9 +162,12 @@ class WithholdingTaxSummary:
                 sorted(
                     {
                         country: sum(
-                            a
-                            for c, a in self.foreign_creditable_by_country + other.foreign_creditable_by_country
-                            if c == country
+                            (
+                                a
+                                for c, a in self.foreign_creditable_by_country + other.foreign_creditable_by_country
+                                if c == country
+                            ),
+                            ZERO,
                         )
                         for country, _ in self.foreign_creditable_by_country + other.foreign_creditable_by_country
                     }.items()
@@ -172,8 +177,8 @@ class WithholdingTaxSummary:
         )
 
     def with_domestic_amounts(self, transactions: pl.DataFrame) -> "WithholdingTaxSummary":
-        capital_gains_tax = float(transactions[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR].sum())
-        surcharge = float(transactions[columns.SOLIDARITY_SURCHARGE_EUR].sum())
+        capital_gains_tax = sum_amounts(transactions[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR])
+        surcharge = sum_amounts(transactions[columns.SOLIDARITY_SURCHARGE_EUR])
         return replace(
             self,
             domestic=capital_gains_tax + surcharge,
@@ -344,8 +349,8 @@ def classify_embedded_withholding_taxes(
 
     # Compute raw tax (absolute value, null -> 0)
     df_with_rules = df_with_rules.with_columns(
-        pl.col(columns.WITHHOLDING_TAX_EUR).abs().fill_null(0.0).alias("_raw_tax"),
-        pl.col(columns.NET_AMOUNT_EUR).abs().fill_null(0.0).alias("_gross_income"),
+        pl.col(columns.WITHHOLDING_TAX_EUR).cast(AMOUNT_DTYPE).abs().fill_null(0).alias("_raw_tax"),
+        pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE).abs().fill_null(0).alias("_gross_income"),
     )
 
     # Compute gross income = net income + raw tax
@@ -371,8 +376,13 @@ def classify_embedded_withholding_taxes(
     # Step 2a: Compute creditable foreign tax (capped by gross income * max_creditable_rate)
     df_with_rules = df_with_rules.with_columns(
         pl.when((pl.col(columns.TAX_TREATMENT) == "foreign") & (pl.col("_raw_tax") > 0))
-        .then(pl.min_horizontal(pl.col("_raw_tax"), pl.col("_total_gross") * pl.col("max_creditable_rate")))
-        .otherwise(0.0)
+        .then(
+            pl.min_horizontal(
+                pl.col("_raw_tax"),
+                pl.col("_total_gross") * pl.col("max_creditable_rate").cast(pl.String).cast(AMOUNT_DTYPE),
+            )
+        )
+        .otherwise(0)
         .alias(columns.CREDITABLE_TAX_EUR),
     )
 
@@ -381,17 +391,17 @@ def classify_embedded_withholding_taxes(
         # Excess foreign tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "foreign")
         .then(pl.col("_raw_tax") - pl.col(columns.CREDITABLE_TAX_EUR))
-        .otherwise(0.0)
+        .otherwise(0)
         .alias(columns.EXCESS_TAX_EUR),
         # Domestic tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "domestic")
         .then(pl.col("_raw_tax"))
-        .otherwise(0.0)
+        .otherwise(0)
         .alias("_domestic_tax"),
         # Unclassified tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "unclassified")
         .then(pl.col("_raw_tax"))
-        .otherwise(0.0)
+        .otherwise(0)
         .alias(columns.UNCLASSIFIED_TAX_EUR),
     )
 
@@ -409,18 +419,18 @@ def classify_embedded_withholding_taxes(
     df_with_rules = df_with_rules.with_columns(
         pl.when((pl.col(columns.TAX_TREATMENT) == "foreign") & (pl.col("source_country") == "CH"))
         .then(pl.col(columns.EXCESS_TAX_EUR))
-        .otherwise(0.0)
+        .otherwise(0)
         .alias("_swiss_refundable"),
     )
 
     # Aggregate summary values
-    foreign_creditable = float(df_with_rules[columns.CREDITABLE_TAX_EUR].sum())
-    foreign_excess = float(df_with_rules[columns.EXCESS_TAX_EUR].sum())
-    domestic = float(df_with_rules["_domestic_tax"].sum())
-    domestic_capital_gains_tax = float(df_with_rules[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR].sum())
-    domestic_solidarity_surcharge = float(df_with_rules[columns.SOLIDARITY_SURCHARGE_EUR].sum())
-    unclassified = float(df_with_rules[columns.UNCLASSIFIED_TAX_EUR].sum())
-    swiss_refundable = float(df_with_rules["_swiss_refundable"].sum())
+    foreign_creditable = sum_amounts(df_with_rules[columns.CREDITABLE_TAX_EUR])
+    foreign_excess = sum_amounts(df_with_rules[columns.EXCESS_TAX_EUR])
+    domestic = sum_amounts(df_with_rules["_domestic_tax"])
+    domestic_capital_gains_tax = sum_amounts(df_with_rules[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR])
+    domestic_solidarity_surcharge = sum_amounts(df_with_rules[columns.SOLIDARITY_SURCHARGE_EUR])
+    unclassified = sum_amounts(df_with_rules[columns.UNCLASSIFIED_TAX_EUR])
+    swiss_refundable = sum_amounts(df_with_rules["_swiss_refundable"])
 
     # Country breakdown for creditable foreign tax
     foreign_by_country = (
@@ -430,7 +440,7 @@ def classify_embedded_withholding_taxes(
         .sort("source_country")
     )
     foreign_creditable_by_country = tuple(
-        (row["source_country"], float(row[columns.CREDITABLE_TAX_EUR]))
+        (row["source_country"], row[columns.CREDITABLE_TAX_EUR])
         for row in foreign_by_country.iter_rows(named=True)
         if row["source_country"] is not None
     )
@@ -495,7 +505,7 @@ def classify_standalone_withholding_taxes(
 
     # Compute raw tax (absolute value, null -> 0)
     df_with_rules = df_with_rules.with_columns(
-        pl.col(columns.NET_AMOUNT_EUR).abs().fill_null(0.0).alias("_raw_tax"),
+        pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE).abs().fill_null(0).alias("_raw_tax"),
     )
 
     # Classify each row using Polars expressions
@@ -520,13 +530,13 @@ def classify_standalone_withholding_taxes(
     df_with_rules = df_with_rules.with_columns(
         # Domestic tax
         pl.when(pl.col(columns.TAX_TREATMENT) == "domestic")
-        .then(-pl.col(columns.NET_AMOUNT_EUR))
-        .otherwise(0.0)
+        .then(-pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE))
+        .otherwise(0)
         .alias("_domestic_tax"),
         # Unclassified tax (foreign without gross income or no rule)
         pl.when(pl.col(columns.TAX_TREATMENT).is_in(["unclassified", "foreign_without_gross_income"]))
         .then(pl.col("_raw_tax"))
-        .otherwise(0.0)
+        .otherwise(0)
         .alias(columns.UNCLASSIFIED_TAX_EUR),
     )
 
@@ -542,16 +552,15 @@ def classify_standalone_withholding_taxes(
 
     # Creditable foreign tax is always 0 for standalone bookings
     df_with_rules = df_with_rules.with_columns(
-        pl.lit(0.0).alias(columns.CREDITABLE_TAX_EUR),
-        pl.lit(0.0).alias(columns.EXCESS_TAX_EUR),
+        pl.lit(ZERO, dtype=AMOUNT_DTYPE).alias(columns.CREDITABLE_TAX_EUR),
+        pl.lit(ZERO, dtype=AMOUNT_DTYPE).alias(columns.EXCESS_TAX_EUR),
     )
 
     # Aggregate summary values
-    domestic = float(df_with_rules["_domestic_tax"].sum())
-    domestic_capital_gains_tax = float(df_with_rules[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR].sum())
-    domestic_solidarity_surcharge = float(df_with_rules[columns.SOLIDARITY_SURCHARGE_EUR].sum())
-    unclassified = float(df_with_rules[columns.UNCLASSIFIED_TAX_EUR].sum())
-    swiss_refundable = 0.0  # No Swiss refundable for standalone bookings without gross income
+    domestic = sum_amounts(df_with_rules["_domestic_tax"])
+    domestic_capital_gains_tax = sum_amounts(df_with_rules[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR])
+    domestic_solidarity_surcharge = sum_amounts(df_with_rules[columns.SOLIDARITY_SURCHARGE_EUR])
+    unclassified = sum_amounts(df_with_rules[columns.UNCLASSIFIED_TAX_EUR])
 
     # Country breakdown for foreign standalone taxes (creditable = 0, tracked
     # for reporting which countries were seen without a gross-income match).
@@ -563,7 +572,7 @@ def classify_standalone_withholding_taxes(
         .sort()
         .to_list()
     )
-    foreign_creditable_by_country = tuple((country, 0.0) for country in foreign_countries)
+    foreign_creditable_by_country = tuple((country, ZERO) for country in foreign_countries)
 
     # Drop temporary columns
     temp_cols = [
@@ -583,5 +592,4 @@ def classify_standalone_withholding_taxes(
         domestic_solidarity_surcharge=domestic_solidarity_surcharge,
         unclassified=unclassified,
         foreign_creditable_by_country=foreign_creditable_by_country,
-        swiss_refundable=swiss_refundable,
     )

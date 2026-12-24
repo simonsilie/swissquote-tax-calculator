@@ -1,9 +1,12 @@
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
+from fractions import Fraction
 
 import polars as pl
 
 from taxes import columns
+from taxes.currency_conversion import sum_eur_amounts
 from taxes.result import DividendSummary, FundDistributionSummary
 from taxes.withholding_tax import (
     DOMESTIC_SHARE_FORM,
@@ -28,7 +31,7 @@ def evaluate_dividends(
     reversed_rows = _domestic_tax_reversal_rows(dividends, standalone_taxes)
     if reversed_rows:
         net_tax = [
-            pl.when(pl.col("_row").is_in(reversed_rows)).then(0.0).otherwise(pl.col(column)).alias(column)
+            pl.when(pl.col("_row").is_in(reversed_rows)).then(0).otherwise(pl.col(column)).alias(column)
             for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
         ]
         if any(row < dividends.height for row in reversed_rows):
@@ -68,7 +71,7 @@ def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFram
         )
         bookings = pl.concat([bookings, embedded], how="vertical_relaxed")
 
-    charges: dict[tuple[str, str, float], list[tuple[date, int]]] = defaultdict(list)
+    charges: dict[tuple[str, str, Decimal], list[tuple[date, int]]] = defaultdict(list)
     reversed_rows: list[int] = []
     # Pair equal amounts in their booking currency before using either EUR tax amount.
     bookings = bookings.sort(columns.DATE, columns.NET_AMOUNT).with_columns(pl.col(columns.DATE).dt.date())
@@ -133,13 +136,11 @@ def _summarize_dividends(
         unresolved = ambiguous & ~has_domestic_tax
         has_domestic_tax |= has_charge & ~ambiguous
 
-    fund_totals: dict[str | None, float] = {}
-    for fund_type, gross in funds.select(columns.FUND_TYPE, columns.GROSS_AMOUNT_EUR).iter_rows():
-        fund_totals[fund_type] = fund_totals.get(fund_type, 0.0) + float(gross or 0.0)
     fund_distributions = {}
-    for fund_type, gross in fund_totals.items():
+    for (fund_type,), distributions in funds.group_by(columns.FUND_TYPE):
+        gross = _gross_total(distributions)
         rate = TEILFREISTELLUNG_RATES[fund_type] if fund_type is not None else None
-        taxable = gross * (1 - rate) if rate is not None else None
+        taxable = gross * (1 - Fraction(str(rate))) if rate is not None else None
         fund_distributions[fund_type] = FundDistributionSummary(gross, rate, taxable)
 
     return DividendSummary(
@@ -157,5 +158,5 @@ def _summarize_dividends(
     )
 
 
-def _gross_total(transactions: pl.DataFrame) -> float:
-    return float(transactions[columns.GROSS_AMOUNT_EUR].sum())
+def _gross_total(transactions: pl.DataFrame) -> Fraction:
+    return sum_eur_amounts(transactions, columns.GROSS_AMOUNT_EUR)

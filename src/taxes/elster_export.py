@@ -6,6 +6,7 @@ import markdown
 from loguru import logger
 
 from taxes.elster_forms import KAP_INV_DISTRIBUTIONS, KAP_LINES
+from taxes.money import Amount
 from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
     stock_losses = abs(result.stock_sales.losses)
     withholding_tax_summary = result.withholding_tax_summary
 
-    def fmt(value: float) -> str:
+    def fmt(value: Amount) -> str:
         return format_amount(value, round_amount)
 
     kap = KAP_LINES.get(tax_year)
