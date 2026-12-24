@@ -90,7 +90,7 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str, dtype: pl.DataTy
     String values are normalized (thousand separators, decimal commas) before a
     non-strict cast. An empty cell becomes null (reported later as a missing
     value); a bare ``-`` is treated as 0, matching the Swissquote export
-    convention. Any other unparseable value aborts with the affected rows.
+    convention. Unparseable and non-finite values abort with the affected rows.
     """
     if column not in dataframe.columns:
         return dataframe
@@ -109,16 +109,14 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str, dtype: pl.DataTy
     )
     candidate = dataframe.with_columns(numeric.alias(column))
 
-    # Invalid format: the raw cell has content but did not parse to a number.
-    invalid_mask = (
-        candidate.get_column(column).is_null()
-        & dataframe.get_column(column).is_not_null()
-        & (dataframe.get_column(column).str.strip_chars() != "")
-    )
+    parsed = candidate.get_column(column)
+    invalid_mask = ~parsed.is_finite().fill_null(False) if dtype.is_float() else parsed.is_null()
+    raw_values = dataframe.get_column(column)
+    invalid_mask &= raw_values.is_not_null() & (raw_values.str.strip_chars() != "")
     if invalid_mask.any():
-        raw_values = dataframe.filter(invalid_mask).get_column(column).head(_ROW_NUMBER_LIMIT).to_list()
+        samples = raw_values.filter(invalid_mask).head(_ROW_NUMBER_LIMIT).to_list()
         total = int(invalid_mask.sum())
-        entries = list(zip(_row_numbers(dataframe, invalid_mask, limit=_ROW_NUMBER_LIMIT), raw_values, strict=True))
+        entries = list(zip(_row_numbers(dataframe, invalid_mask, limit=_ROW_NUMBER_LIMIT), samples, strict=True))
         raise ValueError(
             f"Fehler: Ungültige Zahlenformate in Spalte '{column}' "
             f"({total} betroffene Zeilen):\n{_format_numbered_rows(entries, total)}"
