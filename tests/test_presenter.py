@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from taxes.presenter import Metric, build_details_view, build_results_view
+from taxes.withholding_tax import WithholdingTaxSummary
 from tests.result_helpers import sample_result
 
 
@@ -72,9 +73,7 @@ def test_results_view_omits_the_withholding_section_without_tax_data() -> None:
 
 def test_results_view_warns_about_unclassified_withholding_tax() -> None:
     result = sample_result()
-    result = replace(
-        result, withholding_tax_summary=replace(result.withholding_tax_summary, unclassified=Decimal("14.29"))
-    )
+    result = replace(result, standalone_tax_summary=WithholdingTaxSummary(unclassified=Decimal("14.29")))
 
     withholding = build_results_view(result, round_amount=True).withholding_tax
 

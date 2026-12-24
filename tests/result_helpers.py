@@ -71,12 +71,10 @@ def sample_result(*, with_tax: bool = True, swiss: bool = False) -> Result:
             funds=empty,
             total_domestic_shares=Decimal(0) if with_tax else Decimal(str(total)),
             total_foreign_shares=Decimal(str(total)) if with_tax else Decimal(0),
-            total_funds=Decimal(0),
             tax_summary=tax,
         ),
         interest=InterestSummary(transactions=empty, total=Decimal(0), tax_summary=WithholdingTaxSummary()),
-        stock_sales=StockSalesSummary(transactions=sales, total=Decimal(0), gains=Decimal(0), losses=Decimal(0)),
+        stock_sales=StockSalesSummary(transactions=sales, gains=Decimal(0), losses=Decimal(0)),
         withholding_tax_transactions=empty,
         standalone_tax_summary=WithholdingTaxSummary(),
-        withholding_tax_summary=tax,
     )

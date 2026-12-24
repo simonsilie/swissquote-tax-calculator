@@ -144,8 +144,7 @@ def _summarize_dividends(
     for (fund_type,), distributions in funds.group_by(columns.FUND_TYPE):
         gross = _gross_total(distributions)
         rate = TEILFREISTELLUNG_RATES[fund_type] if fund_type is not None else None
-        taxable = gross * (1 - Fraction(str(rate))) if rate is not None else None
-        fund_distributions[fund_type] = FundDistributionSummary(gross, rate, taxable)
+        fund_distributions[fund_type] = FundDistributionSummary(gross, rate)
 
     return DividendSummary(
         transactions=tagged,
@@ -156,7 +155,6 @@ def _summarize_dividends(
         total_domestic_shares_with_tax=_gross_total(domestic_shares.filter(has_domestic_tax)),
         total_domestic_shares_unresolved=_gross_total(domestic_shares.filter(unresolved)),
         total_foreign_shares=_gross_total(foreign_shares),
-        total_funds=_gross_total(funds),
         tax_summary=tax_summary,
         fund_distributions=fund_distributions,
     )
