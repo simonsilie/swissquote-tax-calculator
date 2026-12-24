@@ -69,6 +69,18 @@ def test_results_view_omits_the_withholding_section_without_tax_data() -> None:
     assert view.dividend_metrics[0].value == "100.00 EUR"
 
 
+def test_results_view_warns_about_unclassified_withholding_tax() -> None:
+    result = sample_result()
+    result = replace(result, withholding_tax_summary=replace(result.withholding_tax_summary, unclassified=14.29))
+
+    withholding = build_results_view(result, round_amount=True).withholding_tax
+
+    assert withholding is not None
+    assert withholding.unclassified_note == (
+        "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14 EUR"
+    )
+
+
 def test_results_view_notes_swiss_refund_and_excess() -> None:
     """CH tax beyond the 15% DBA cap becomes excess plus a Swiss refund note."""
     # Arrange

@@ -12,6 +12,7 @@ from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, export_summary
 from taxes.reporting import (
     export_details,
     format_amount,
+    format_unclassified_withholding_tax_warning,
     print_section,
 )
 from taxes.result import Result
@@ -99,11 +100,9 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
         logger.info(
             f"   Summe deutsche Kapitalertragsteuer einschließlich Soli: {format_amount(wts.domestic, round_amount)}"
         )
-        if wts.unclassified:
-            logger.info(
-                "   Nicht klassifiziert (fehlende ISIN-Regel oder Bruttobetrag): "
-                f"{format_amount(wts.unclassified, round_amount)}"
-            )
+    warning = format_unclassified_withholding_tax_warning(rt.unclassified_withholding_tax_warning, round_amount)
+    if warning is not None:
+        logger.warning(warning)
     stock_sales_text = (
         f"5. Realisierte Gewinne/Verluste aus Aktienverkäufen: {format_amount(rt.stock_sales.total, round_amount)}"
     )

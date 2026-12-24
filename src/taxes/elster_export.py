@@ -6,7 +6,7 @@ import markdown
 from loguru import logger
 
 from taxes.elster_forms import KAP_INV_DISTRIBUTIONS, KAP_LINES
-from taxes.reporting import format_amount
+from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 
 if TYPE_CHECKING:
     from taxes.result import Result
@@ -28,6 +28,10 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
         lines.extend(["> Für dieses Steuerjahr sind keine ELSTER-Formularzeilen geprüft.", ""])
     else:
         lines.extend(["> Die Beträge stehen bei den zugehörigen ELSTER-Formularzeilen.", ""])
+
+    warning = format_unclassified_withholding_tax_warning(result.unclassified_withholding_tax_warning, round_amount)
+    if warning is not None:
+        lines.extend([f"> **Warnung:** {warning}", ""])
 
     lines.extend(
         [

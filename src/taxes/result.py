@@ -64,6 +64,11 @@ class StockSalesSummary:
 
 
 @dataclass(frozen=True)
+class UnclassifiedWithholdingTaxWarning:
+    amount: float
+
+
+@dataclass(frozen=True)
 class Result:
     """Outcome of ``calculate_taxes`` for a single tax year.
 
@@ -85,3 +90,8 @@ class Result:
     @property
     def foreign_capital_income(self) -> float:
         return self.dividends.total_foreign_shares + self.interest.total + self.stock_sales.total
+
+    @property
+    def unclassified_withholding_tax_warning(self) -> UnclassifiedWithholdingTaxWarning | None:
+        amount = self.withholding_tax_summary.unclassified
+        return UnclassifiedWithholdingTaxWarning(amount) if amount else None
