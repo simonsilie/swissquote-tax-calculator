@@ -114,17 +114,17 @@ class DetailsView:
     tabs: tuple[DetailTab, ...]
 
 
-def calculate(csv_file: Path, tax_year: int | None = None, round_amount: bool = False) -> Result:
+def calculate(csv_file: Path, tax_year: int | None = None) -> Result:
     """Run the tax calculation with the options the app collects."""
-    config = TaxConfig(csv_file=csv_file, tax_year=tax_year, round_amount=round_amount)
+    config = TaxConfig(csv_file=csv_file, tax_year=tax_year)
     return calculate_taxes(config)
 
 
-def build_results_view(result: Result) -> ResultsView:
+def build_results_view(result: Result, *, round_amount: bool = False) -> ResultsView:
     """Map a calculation result onto the five summary sections."""
 
     def fmt(value: float) -> str:
-        return format_amount(value, result.config.round_amount)
+        return format_amount(value, round_amount)
 
     kap = KAP_LINES.get(result.tax_year)
     withholding_tax: WithholdingTaxView | None = None
@@ -213,51 +213,51 @@ def build_results_view(result: Result) -> ResultsView:
 
 
 def _detail_tab(
-    result: Result,
     title: str,
     transactions: pl.DataFrame,
     columns: tuple[str, ...],
     sum_col: str | None,
+    round_amount: bool,
 ) -> DetailTab:
     """Slice a transaction frame to the columns the UI can show."""
     sliced = transactions.select([column for column in columns if column in transactions.columns])
     total: str | None = None
     if sum_col is not None and not transactions.is_empty():
-        total = f"Summe: {format_amount(float(transactions[sum_col].sum()), result.config.round_amount)}"
+        total = f"Summe: {format_amount(float(transactions[sum_col].sum()), round_amount)}"
     return DetailTab(title=title, transactions=sliced, total=total)
 
 
-def build_details_view(result: Result) -> DetailsView:
+def build_details_view(result: Result, *, round_amount: bool = False) -> DetailsView:
     """Map the transaction frames onto the four detail tabs."""
     return DetailsView(
         tabs=(
             _detail_tab(
-                result,
                 "Dividenden",
                 result.dividends.transactions,
                 DETAIL_COLUMNS,
                 columns.GROSS_AMOUNT_EUR,
+                round_amount,
             ),
             _detail_tab(
-                result,
                 "Zinsen",
                 result.interest.transactions,
                 DETAIL_COLUMNS,
                 columns.GROSS_AMOUNT_EUR,
+                round_amount,
             ),
             _detail_tab(
-                result,
                 "Quellensteuer-Buchungen",
                 result.withholding_tax_transactions,
                 DETAIL_COLUMNS,
                 columns.NET_AMOUNT_EUR,
+                round_amount,
             ),
             _detail_tab(
-                result,
                 "Aktienverkäufe",
                 result.stock_sales.transactions,
                 SALE_COLUMNS,
                 None,
+                round_amount,
             ),
         )
     )
@@ -267,15 +267,16 @@ def export_summary(
     result: Result,
     output_dir: Path,
     *,
+    round_amount: bool = False,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate the ELSTER mapping files."""
-    return export_elster_mapping(output_dir, result, pdf_renderer=pdf_renderer)
+    return export_elster_mapping(output_dir, result, round_amount=round_amount, pdf_renderer=pdf_renderer)
 
 
 def summary_downloads(
-    result: Result, *, pdf_renderer: Callable[[str, Path], None] | None = None
+    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str, Path], None] | None = None
 ) -> tuple[bytes, bytes]:
     with TemporaryDirectory() as directory:
-        md_path = export_summary(result, Path(directory), pdf_renderer=pdf_renderer)
+        md_path = export_summary(result, Path(directory), round_amount=round_amount, pdf_renderer=pdf_renderer)
         return md_path.read_bytes(), md_path.with_suffix(".pdf").read_bytes()

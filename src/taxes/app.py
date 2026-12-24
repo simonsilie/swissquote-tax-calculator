@@ -72,8 +72,8 @@ def _display_details(view: DetailsView) -> None:
                     st.caption(detail.total)
 
 
-def _show_downloads(result: Result) -> None:
-    markdown_data, pdf_data = summary_downloads(result)
+def _show_downloads(result: Result, *, round_amount: bool) -> None:
+    markdown_data, pdf_data = summary_downloads(result, round_amount=round_amount)
     st.download_button(
         label="ELSTER Summary (Markdown) herunterladen",
         data=markdown_data,
@@ -115,7 +115,6 @@ def main() -> None:
                     st.session_state.result = calculate(
                         tmp_path,
                         tax_year=tax_year_input if tax_year_input > 0 else None,
-                        round_amount=round_amounts,
                     )
                 except ValueError as error:
                     st.error(str(error))
@@ -123,16 +122,16 @@ def main() -> None:
 
     if st.session_state.result is not None:
         result = st.session_state.result
-        summary = build_results_view(result)
+        summary = build_results_view(result, round_amount=round_amounts)
         st.success(f"Ergebnisse für Steuerjahr {summary.tax_year}")
 
         _display_results(summary)
 
         with st.expander("Transaktionsdetails anzeigen", expanded=False):
-            _display_details(build_details_view(result))
+            _display_details(build_details_view(result, round_amount=round_amounts))
 
         if export_summary_checked:
-            _show_downloads(result)
+            _show_downloads(result, round_amount=round_amounts)
 
 
 def run_app() -> None:

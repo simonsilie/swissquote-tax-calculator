@@ -9,16 +9,22 @@ from tests.cli_test_helpers import run_cli
 OFFLINE = {"SWISSQUOTE_TAX_OFFLINE": "true"}
 
 
-def test_output_directory_contains_report_and_details(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("arguments", "expected_amount"), [([], "12.34 EUR"), (["--round"], "12 EUR")])
+def test_output_directory_contains_report_and_details(
+    tmp_path: Path, arguments: list[str], expected_amount: str
+) -> None:
     csv_content = """Datum;Transaktionen;Nettobetrag;Währung
 01-01-2025 08:44:32;Zinsen auf Einlagen;12.34;EUR
 """
     output = tmp_path / "report"
 
-    result = run_cli(csv_content, ["--output", str(output), "--no-details"])
+    result = run_cli(csv_content, ["--output", str(output), *arguments])
 
     assert result.returncode == 0, result.stderr
-    assert (output / "tax_summary_elster.md").is_file()
+    assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_amount} |" in (
+        output / "tax_summary_elster.md"
+    ).read_text(encoding="utf-8")
+    assert f"Summe: {expected_amount}" in result.stdout
     assert (output / "tax_summary_elster.pdf").is_file()
     assert "Zinsen auf Einlagen" in (output / "details.csv").read_text(encoding="utf-8")
 

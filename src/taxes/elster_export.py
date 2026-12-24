@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from taxes.result import Result
 
 
-def _generate_markdown(output_dir: Path, result: Result) -> Path:
+def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> Path:
     tax_year = result.tax_year
     dividends = result.dividends
     stock_gains = result.stock_sales.gains
@@ -20,7 +20,7 @@ def _generate_markdown(output_dir: Path, result: Result) -> Path:
     withholding_tax_summary = result.withholding_tax_summary
 
     def fmt(value: float) -> str:
-        return format_amount(value, result.config.round_amount)
+        return format_amount(value, round_amount)
 
     kap = KAP_LINES.get(tax_year)
     lines = [f"# ELSTER Tax Mapping Guide — Steuerjahr {tax_year}", ""]
@@ -208,6 +208,7 @@ def export_elster_mapping(
     output_dir: Path,
     result: Result,
     *,
+    round_amount: bool = False,
     pdf_renderer: Callable[[str, Path], None] | None = None,
 ) -> Path:
     """Generate an ELSTER form mapping guide as Markdown and PDF.
@@ -215,7 +216,7 @@ def export_elster_mapping(
     The output file ``tax_summary_elster.md`` lists amounts with form lines for verified tax years.
     ``pdf_renderer`` can replace the native renderer without changing Markdown generation.
     """
-    md_path = _generate_markdown(output_dir, result)
+    md_path = _generate_markdown(output_dir, result, round_amount)
 
     _generate_pdf(md_path, pdf_renderer)
 

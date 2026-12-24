@@ -46,14 +46,15 @@ def test_zeile_19_matches_results_view(
     result = sample_result()
     result = replace(
         result,
-        config=replace(result.config, round_amount=round_amount),
         dividends=replace(result.dividends, total_foreign_shares=dividends),
         interest=replace(result.interest, total=interest),
         stock_sales=replace(result.stock_sales, total=gains + losses, gains=gains, losses=losses),
     )
 
-    content = export_summary(result, tmp_path, pdf_renderer=write_fake_pdf).read_text(encoding="utf-8")
-    view = build_results_view(result)
+    content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
+        encoding="utf-8"
+    )
+    view = build_results_view(result, round_amount=round_amount)
 
     assert view.foreign_income_metric.value == f"{expected_total} EUR"
     assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_total} EUR |" in content
@@ -76,7 +77,6 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     result = replace(
         result,
         tax_year=year,
-        config=replace(result.config, round_amount=True),
         dividends=replace(
             result.dividends,
             total_domestic_shares=100.0,
@@ -94,7 +94,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
         stock_sales=replace(result.stock_sales, total=120.0, gains=150.0, losses=-30.0),
         withholding_tax_summary=summary,
     )
-    md_path = export_elster_mapping(tmp_path, result, pdf_renderer=write_fake_pdf)
+    md_path = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf)
 
     content = md_path.read_text(encoding="utf-8")
 
