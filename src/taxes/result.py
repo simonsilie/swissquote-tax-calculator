@@ -72,7 +72,7 @@ class StockSalesSummary:
 
 @dataclass(frozen=True)
 class UnclassifiedWithholdingTaxWarning:
-    amount: Decimal
+    amount: Amount
 
 
 @dataclass(frozen=True)

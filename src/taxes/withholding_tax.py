@@ -1,12 +1,15 @@
 """Classify withholding taxes using explicit ISIN-based tax rules."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 
 import polars as pl
 
 from taxes import columns
-from taxes.money import AMOUNT_DTYPE, ZERO, sum_amounts
+from taxes.currency_conversion import FX_RATE
+from taxes.money import AMOUNT_DTYPE, ZERO, Amount
 from taxes.tax_rules import (
     TEILFREISTELLUNG_RATES as TEILFREISTELLUNG_RATES,
     SecurityTaxRule as SecurityTaxRule,
@@ -25,50 +28,49 @@ FOREIGN_SHARE_FORM = "Anlage KAP ausländisch"
 class WithholdingTaxSummary:
     """Amounts split by their German tax treatment."""
 
-    foreign_creditable: Decimal = ZERO
-    foreign_excess: Decimal = ZERO
-    domestic: Decimal = ZERO
-    domestic_capital_gains_tax: Decimal = ZERO
-    domestic_solidarity_surcharge: Decimal = ZERO
-    unclassified: Decimal = ZERO
-    foreign_creditable_by_country: tuple[tuple[str, Decimal], ...] = ()
-    swiss_refundable: Decimal = ZERO
+    foreign_creditable: Amount = ZERO
+    foreign_excess: Amount = ZERO
+    domestic: Amount = ZERO
+    domestic_capital_gains_tax: Amount = ZERO
+    domestic_solidarity_surcharge: Amount = ZERO
+    unclassified: Amount = ZERO
+    foreign_creditable_by_country: tuple[tuple[str, Amount], ...] = ()
+    swiss_refundable: Amount = ZERO
 
     def __add__(self, other: "WithholdingTaxSummary") -> "WithholdingTaxSummary":
         """Combine summaries from distinct transaction categories."""
+        country_totals: dict[str, Fraction] = defaultdict(Fraction)
+        for country, amount in self.foreign_creditable_by_country + other.foreign_creditable_by_country:
+            country_totals[country] += Fraction(amount)
         return WithholdingTaxSummary(
-            foreign_creditable=self.foreign_creditable + other.foreign_creditable,
-            foreign_excess=self.foreign_excess + other.foreign_excess,
-            domestic=self.domestic + other.domestic,
-            domestic_capital_gains_tax=self.domestic_capital_gains_tax + other.domestic_capital_gains_tax,
-            domestic_solidarity_surcharge=self.domestic_solidarity_surcharge + other.domestic_solidarity_surcharge,
-            unclassified=self.unclassified + other.unclassified,
-            foreign_creditable_by_country=tuple(
-                sorted(
-                    {
-                        country: sum(
-                            (
-                                a
-                                for c, a in self.foreign_creditable_by_country + other.foreign_creditable_by_country
-                                if c == country
-                            ),
-                            ZERO,
-                        )
-                        for country, _ in self.foreign_creditable_by_country + other.foreign_creditable_by_country
-                    }.items()
-                )
-            ),
-            swiss_refundable=self.swiss_refundable + other.swiss_refundable,
+            foreign_creditable=Fraction(self.foreign_creditable) + Fraction(other.foreign_creditable),
+            foreign_excess=Fraction(self.foreign_excess) + Fraction(other.foreign_excess),
+            domestic=Fraction(self.domestic) + Fraction(other.domestic),
+            domestic_capital_gains_tax=Fraction(self.domestic_capital_gains_tax)
+            + Fraction(other.domestic_capital_gains_tax),
+            domestic_solidarity_surcharge=Fraction(self.domestic_solidarity_surcharge)
+            + Fraction(other.domestic_solidarity_surcharge),
+            unclassified=Fraction(self.unclassified) + Fraction(other.unclassified),
+            foreign_creditable_by_country=tuple(sorted(country_totals.items())),
+            swiss_refundable=Fraction(self.swiss_refundable) + Fraction(other.swiss_refundable),
         )
 
-    def with_domestic_amounts(self, transactions: pl.DataFrame) -> "WithholdingTaxSummary":
-        capital_gains_tax = sum_amounts(transactions[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR])
-        surcharge = sum_amounts(transactions[columns.SOLIDARITY_SURCHARGE_EUR])
+    def with_domestic_amounts(self, transactions: pl.DataFrame, *, embedded: bool) -> "WithholdingTaxSummary":
+        amount, rate, _ = _booking_amounts(transactions, embedded=embedded)
+        rows = transactions.filter(pl.col(columns.TAX_TREATMENT) == "domestic").select(amount, rate)
+        domestic = sum(
+            (
+                (abs(Fraction(tax)) if embedded else -Fraction(tax)) / Fraction(fx_rate)
+                for tax, fx_rate in rows.iter_rows()
+            ),
+            Fraction(),
+        )
+        capital_gains_tax = domestic / Fraction(CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER)
         return replace(
             self,
-            domestic=capital_gains_tax + surcharge,
+            domestic=domestic,
             domestic_capital_gains_tax=capital_gains_tax,
-            domestic_solidarity_surcharge=surcharge,
+            domestic_solidarity_surcharge=domestic - capital_gains_tax,
         )
 
 
@@ -203,21 +205,56 @@ def _classify_withholding_taxes(
             pl.lit(ZERO, dtype=AMOUNT_DTYPE).alias(columns.EXCESS_TAX_EUR),
         )
 
-    foreign_rows = classified.filter(foreign)
-    country_totals = (
-        foreign_rows.filter(pl.col("source_country").is_not_null())
-        .group_by("source_country")
-        .agg(pl.col(columns.CREDITABLE_TAX_EUR).sum())
-        .sort("source_country")
-    )
-    summary = WithholdingTaxSummary(
-        foreign_creditable=sum_amounts(classified[columns.CREDITABLE_TAX_EUR]),
-        foreign_excess=sum_amounts(classified[columns.EXCESS_TAX_EUR]),
-        domestic=sum_amounts(classified["_domestic_tax"]),
-        domestic_capital_gains_tax=sum_amounts(classified[columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR]),
-        domestic_solidarity_surcharge=sum_amounts(classified[columns.SOLIDARITY_SURCHARGE_EUR]),
-        unclassified=sum_amounts(classified[columns.UNCLASSIFIED_TAX_EUR]),
-        foreign_creditable_by_country=tuple(country_totals.iter_rows()),
-        swiss_refundable=sum_amounts(foreign_rows.filter(pl.col("source_country") == "CH")[columns.EXCESS_TAX_EUR]),
+    summary = _summarize_non_domestic_tax(classified, embedded=embedded).with_domestic_amounts(
+        classified, embedded=embedded
     )
     return classified.drop(*matched_rules.columns, "_raw_tax", "_domestic_tax"), summary
+
+
+def _booking_amounts(dataframe: pl.DataFrame, *, embedded: bool) -> tuple[pl.Expr, pl.Expr, pl.Expr]:
+    tax_col = columns.WITHHOLDING_TAX if embedded else columns.NET_AMOUNT
+    tax_eur_col = columns.WITHHOLDING_TAX_EUR if embedded else columns.NET_AMOUNT_EUR
+    if FX_RATE in dataframe and tax_col in dataframe and columns.NET_AMOUNT in dataframe:
+        return (
+            pl.col(tax_col).cast(AMOUNT_DTYPE).fill_null(0),
+            pl.col(FX_RATE),
+            pl.col(columns.NET_AMOUNT).cast(AMOUNT_DTYPE).fill_null(0),
+        )
+    net_eur = pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE).fill_null(0)
+    return pl.col(tax_eur_col).cast(AMOUNT_DTYPE).fill_null(0), pl.lit(1).alias(FX_RATE), net_eur
+
+
+def _summarize_non_domestic_tax(dataframe: pl.DataFrame, *, embedded: bool) -> WithholdingTaxSummary:
+    amount, fx_rate, net_amount = _booking_amounts(dataframe, embedded=embedded)
+    rows = dataframe.filter(
+        pl.col(columns.TAX_TREATMENT).is_in(["foreign", "unclassified", "foreign_without_gross_income"])
+    )
+    rows = rows.select(
+        columns.TAX_TREATMENT, "source_country", "max_creditable_rate", amount.alias("_tax"), fx_rate, net_amount
+    )
+    creditable_total = excess_total = unclassified = swiss_refundable = Fraction()
+    country_totals: dict[str, Fraction] = defaultdict(Fraction)
+    for treatment, country, max_rate, tax, rate, net in rows.iter_rows():
+        exchange_rate = Fraction(rate)
+        withheld = abs(Fraction(tax))
+        withheld_eur = withheld / exchange_rate
+        if treatment != "foreign":
+            unclassified += withheld_eur
+            continue
+        # The same exchange rate applies to the withheld tax and its gross-income cap.
+        creditable = min(withheld, (abs(Fraction(net)) + withheld) * Fraction(str(max_rate))) / exchange_rate
+        excess = withheld_eur - creditable
+        creditable_total += creditable
+        excess_total += excess
+        if country is not None:
+            country_totals[country] += creditable
+        if country == "CH":
+            swiss_refundable += excess
+
+    return WithholdingTaxSummary(
+        foreign_creditable=creditable_total,
+        foreign_excess=excess_total,
+        unclassified=unclassified,
+        foreign_creditable_by_country=tuple(sorted(country_totals.items())),
+        swiss_refundable=swiss_refundable,
+    )

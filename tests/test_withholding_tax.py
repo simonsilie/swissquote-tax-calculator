@@ -1,8 +1,13 @@
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from taxes import columns
+from taxes.currency_conversion import convert_to_eur
+from taxes.reporting import format_amount
 from taxes.withholding_tax import load_security_tax_rules
 from taxes.withholding_tax import (
     SecurityTaxRule,
@@ -10,6 +15,7 @@ from taxes.withholding_tax import (
     classify_embedded_withholding_taxes,
 )
 from taxes.withholding_tax import DOMESTIC_SHARE_FORM, FOREIGN_SHARE_FORM, FUND_FORM, tag_dividend_forms
+from tests.fakes import FakeFXRateFetcher
 
 
 def test_integration_load_security_tax_rules_reads_foreign_and_domestic_rules(tmp_path: Path) -> None:
@@ -164,6 +170,63 @@ def test_classify_embedded_withholding_taxes_applies_the_credit_limit() -> None:
     assert summary.domestic_solidarity_surcharge == 1.375
     assert summary.unclassified == 15.0
     assert classified["Quellenstaat"].to_list() == ["CH", "DE", None]
+
+
+@pytest.mark.parametrize(
+    ("amount", "count", "total", "round_amount", "expected"),
+    [
+        ("0.60", 1, "0.50", True, "0 EUR"),
+        ("0.20", 3, "0.50", True, "0 EUR"),
+        ("0.09", 1, "0.075", False, "0.08 EUR"),
+        ("0.01", 9, "0.075", False, "0.08 EUR"),
+    ],
+)
+def test_foreign_withholding_tax_rounds_equally_for_single_and_split_bookings(
+    amount: str, count: int, total: str, round_amount: bool, expected: str
+) -> None:
+    dataframe = pl.DataFrame(
+        {
+            columns.DATE: [datetime(2025, 1, 3)] * count,
+            columns.CURRENCY: ["USD"] * count,
+            columns.ISIN: ["US0378331005"] * count,
+            columns.NET_AMOUNT: [Decimal("4")] * count,
+            columns.WITHHOLDING_TAX: [-Decimal(amount)] * count,
+        }
+    )
+    rules = SecurityTaxRules({"US0378331005": SecurityTaxRule("US", "foreign", 0.15)})
+    converted = convert_to_eur(dataframe, FakeFXRateFetcher({"USD": 1.2}))
+
+    _, summary = classify_embedded_withholding_taxes(converted, rules)
+
+    assert summary.foreign_creditable == Decimal(total)
+    assert summary.foreign_creditable_by_country == (("US", Decimal(total)),)
+    assert format_amount(summary.foreign_creditable, round_amount) == expected
+
+
+def test_foreign_withholding_tax_applies_each_cap_before_summing() -> None:
+    dataframe = pl.DataFrame(
+        {
+            columns.DATE: [datetime(2025, 1, 3)] * 3,
+            columns.CURRENCY: ["USD"] * 3,
+            columns.ISIN: ["CH0012032048", "CH0038863350", "CH0038863350"],
+            columns.NET_AMOUNT: [Decimal("0.20"), Decimal("0.20"), Decimal("4.00")],
+            columns.WITHHOLDING_TAX: [Decimal("-0.20"), Decimal("-0.20"), Decimal("-0.02")],
+        }
+    )
+    rules = SecurityTaxRules(
+        {
+            "CH0012032048": SecurityTaxRule("CH", "foreign", 0.15),
+            "CH0038863350": SecurityTaxRule("CH", "foreign", 0.10),
+        }
+    )
+    converted = convert_to_eur(dataframe, FakeFXRateFetcher({"USD": 1.2}))
+
+    _, summary = classify_embedded_withholding_taxes(converted, rules)
+
+    assert summary.foreign_creditable == Decimal("0.10")
+    assert summary.foreign_creditable_by_country == (("CH", Decimal("0.10")),)
+    assert summary.foreign_excess == Decimal("0.25")
+    assert summary.swiss_refundable == Decimal("0.25")
 
 
 def test_integration_load_security_tax_rules_reads_the_instrument_flag(tmp_path: Path) -> None:
