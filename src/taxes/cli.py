@@ -166,12 +166,7 @@ def main(*, pdf_renderer: Callable[[str, Path], None] | None = None) -> None:
     export_summary(result, args.output or Path(), round_amount=args.round, pdf_renderer=pdf_renderer)
     if args.output:
         details_path = args.output / "details.csv"
-        export_details(
-            result.dividends.transactions,
-            result.interest.transactions,
-            result.stock_sales.transactions,
-            details_path,
-        )
+        export_details(result, details_path)
         logger.info(f"\nDetails nach '{details_path}' exportiert")
 
 
