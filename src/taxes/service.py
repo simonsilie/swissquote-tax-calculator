@@ -36,20 +36,20 @@ def calculate_taxes(config: TaxConfig) -> Result:
     rules = _load_rules(config.withholding_tax_rules_path)
     transactions = load_csv(config.csv_file, config.tax_year)
     fetcher = config.fx_fetcher if config.fx_fetcher is not None else DailyFXRateFetcher()
-    return evaluate_transactions(transactions, rules, fetcher, config)
+    return evaluate_transactions(transactions, rules, fetcher, tax_year=config.tax_year)
 
 
 def evaluate_transactions(
     transactions: pl.DataFrame,
     rules: SecurityTaxRules,
     fetcher: FXRateFetcher,
-    config: TaxConfig,
+    tax_year: int | None = None,
 ) -> Result:
     """Calculate the tax figures from transactions that already use the internal column names.
 
     Performs no file access; exchange rates come from the injected ``fetcher``.
     """
-    tax_year = detect_tax_year(transactions, config.tax_year)
+    tax_year = detect_tax_year(transactions, tax_year)
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {tax_year} ===")
     transactions = transactions.filter(pl.col(columns.DATE).dt.year() <= tax_year)
     transactions = transactions.with_columns(
