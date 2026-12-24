@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 import polars as pl
 
@@ -61,8 +62,8 @@ def test_partial_sale_costs_split_that_does_not_divide_evenly() -> None:
 
     # 1000.01 EUR splits to 500.01 + 500.00, not 500.01 + 500.01.
     # Assert
-    assert results["Anschaffungskosten_EUR"].to_list() == [500.01, 500.0]
-    assert results["Gewinn_Verlust_EUR"].to_list() == [249.99, 250.0]
+    assert results["Anschaffungskosten_EUR"].to_list() == [Decimal("500.01"), Decimal("500.00")]
+    assert results["Gewinn_Verlust_EUR"].to_list() == [Decimal("249.99"), Decimal("250.00")]
 
 
 def test_integration_stock_sales_can_use_historical_purchase_lots() -> None:

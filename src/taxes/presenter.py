@@ -19,6 +19,8 @@ import polars as pl
 from taxes import columns
 from taxes.elster_export import export_elster_mapping
 from taxes.elster_forms import KAP_LINES, line_label
+from taxes.currency_conversion import sum_eur_amounts
+from taxes.money import Amount
 from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
@@ -123,7 +125,7 @@ def calculate(csv_file: Path, tax_year: int | None = None) -> Result:
 def build_results_view(result: Result, *, round_amount: bool = False) -> ResultsView:
     """Map a calculation result onto the five summary sections."""
 
-    def fmt(value: float) -> str:
+    def fmt(value: Amount) -> str:
         return format_amount(value, round_amount)
 
     kap = KAP_LINES.get(result.tax_year)
@@ -223,7 +225,7 @@ def _detail_tab(
     sliced = transactions.select([column for column in columns if column in transactions.columns])
     total: str | None = None
     if sum_col is not None and not transactions.is_empty():
-        total = f"Summe: {format_amount(float(transactions[sum_col].sum()), round_amount)}"
+        total = f"Summe: {format_amount(sum_eur_amounts(transactions, sum_col), round_amount)}"
     return DetailTab(title=title, transactions=sliced, total=total)
 
 

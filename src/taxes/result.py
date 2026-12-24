@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
+from fractions import Fraction
 
 import polars as pl
 
+from taxes.money import Amount, ZERO
 from taxes.withholding_tax import WithholdingTaxSummary
 
 
 @dataclass(frozen=True)
 class FundDistributionSummary:
-    gross: float
+    gross: Amount
     exemption_rate: float | None
-    taxable: float | None
+    taxable: Amount | None
 
 
 @dataclass(frozen=True)
@@ -31,17 +34,21 @@ class DividendSummary:
     domestic_shares: pl.DataFrame
     foreign_shares: pl.DataFrame
     funds: pl.DataFrame
-    total_domestic_shares: float
-    total_foreign_shares: float
-    total_funds: float
+    total_domestic_shares: Amount
+    total_foreign_shares: Amount
+    total_funds: Amount
     tax_summary: WithholdingTaxSummary
-    total_domestic_shares_with_tax: float = 0.0
-    total_domestic_shares_unresolved: float = 0.0
+    total_domestic_shares_with_tax: Amount = ZERO
+    total_domestic_shares_unresolved: Amount = ZERO
     fund_distributions: dict[str | None, FundDistributionSummary] = field(default_factory=dict)
 
     @property
-    def total_domestic_shares_without_tax(self) -> float:
-        return self.total_domestic_shares - self.total_domestic_shares_with_tax - self.total_domestic_shares_unresolved
+    def total_domestic_shares_without_tax(self) -> Fraction:
+        return (
+            Fraction(self.total_domestic_shares)
+            - Fraction(self.total_domestic_shares_with_tax)
+            - Fraction(self.total_domestic_shares_unresolved)
+        )
 
 
 @dataclass(frozen=True)
@@ -49,7 +56,7 @@ class InterestSummary:
     """Interest income of the tax year with its embedded withholding tax."""
 
     transactions: pl.DataFrame
-    total: float
+    total: Amount
     tax_summary: WithholdingTaxSummary
 
 
@@ -58,14 +65,14 @@ class StockSalesSummary:
     """Realized stock sales (FIFO) of the tax year, split into gains and losses."""
 
     transactions: pl.DataFrame
-    total: float
-    gains: float
-    losses: float
+    total: Decimal
+    gains: Decimal
+    losses: Decimal
 
 
 @dataclass(frozen=True)
 class UnclassifiedWithholdingTaxWarning:
-    amount: float
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -88,8 +95,12 @@ class Result:
     withholding_tax_summary: WithholdingTaxSummary
 
     @property
-    def foreign_capital_income(self) -> float:
-        return self.dividends.total_foreign_shares + self.interest.total + self.stock_sales.total
+    def foreign_capital_income(self) -> Fraction:
+        return (
+            Fraction(self.dividends.total_foreign_shares)
+            + Fraction(self.interest.total)
+            + Fraction(self.stock_sales.total)
+        )
 
     @property
     def unclassified_withholding_tax_warning(self) -> UnclassifiedWithholdingTaxWarning | None:
