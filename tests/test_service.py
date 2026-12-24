@@ -77,6 +77,8 @@ def test_domestic_tax_reversal_matches_in_booking_currency(embedded: bool, reboo
 
     result = evaluate_transactions(data, rules, fetcher, config)
 
+    assert result.dividends.tax_summary.domestic == 0.0
+    assert result.standalone_tax_summary.domestic == pytest.approx(26.375 if rebooked else 0.0)
     assert result.withholding_tax_summary.domestic_capital_gains_tax == pytest.approx(25.0 if rebooked else 0.0)
     assert result.withholding_tax_summary.domestic_solidarity_surcharge == pytest.approx(1.375 if rebooked else 0.0)
     assert result.dividends.total_domestic_shares_with_tax == pytest.approx(100.0 if rebooked else 0.0)
