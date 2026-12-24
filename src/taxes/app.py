@@ -1,5 +1,6 @@
 import subprocess
 import tempfile
+from hashlib import sha256
 from pathlib import Path
 
 import streamlit as st
@@ -99,29 +100,33 @@ def main() -> None:
     round_amounts = st.sidebar.checkbox("Auf ganze Euro runden", value=True)
     export_summary_checked = st.sidebar.checkbox("ELSTER-Mapping-Datei exportieren", value=True)
 
-    if "result" not in st.session_state:
-        st.session_state.result = None
-
     uploaded_file = st.file_uploader("Swissquote CSV-Datei hochladen", type=["csv"])
+    if uploaded_file is None:
+        st.session_state.pop("calculation", None)
+        return
 
-    if uploaded_file is not None:
-        if st.button("Auswertung starten", type="primary"):
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".csv") as tmp:
-                tmp.write(uploaded_file.getvalue())
-                tmp_path = Path(tmp.name)
+    csv_content = uploaded_file.getvalue()
+    tax_year = tax_year_input or None
+    inputs = (uploaded_file.name, sha256(csv_content).digest(), tax_year)
+    stored_inputs, result = st.session_state.get("calculation", (None, None))
+    if stored_inputs != inputs:
+        st.session_state.pop("calculation", None)
+        result = None
 
-            with st.spinner("Verarbeite Transaktionen und rufe EZB-Kurse ab..."):
-                try:
-                    st.session_state.result = calculate(
-                        tmp_path,
-                        tax_year=tax_year_input if tax_year_input > 0 else None,
-                    )
-                except ValueError as error:
-                    st.error(str(error))
-                    st.stop()
+    if st.button("Auswertung starten", type="primary"):
+        st.session_state.pop("calculation", None)
+        with st.spinner("Verarbeite Transaktionen und rufe EZB-Kurse ab..."):
+            try:
+                with tempfile.TemporaryDirectory() as directory:
+                    csv_path = Path(directory) / "transactions.csv"
+                    csv_path.write_bytes(csv_content)
+                    result = calculate(csv_path, tax_year=tax_year)
+            except ValueError as error:
+                st.error(str(error))
+                return
+        st.session_state.calculation = (inputs, result)
 
-    if st.session_state.result is not None:
-        result = st.session_state.result
+    if result is not None:
         summary = build_results_view(result, round_amount=round_amounts)
         st.success(f"Ergebnisse für Steuerjahr {summary.tax_year}")
 
