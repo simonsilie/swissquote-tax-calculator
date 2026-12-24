@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import BinaryIO, ContextManager, Optional, Protocol, Sequence
 from urllib.error import URLError
+from urllib.parse import urlencode
 
 from loguru import logger
 
@@ -186,8 +187,8 @@ class DailyFXRateFetcher:
 
     def _fetch_daily_from_api(self, target_date: date, currencies: Sequence[str]) -> dict[str, float]:
         date_str = target_date.isoformat()
-        currency_param = ",".join(currencies)
-        url = f"https://api.frankfurter.dev/v1/{date_str}?from=EUR&to={currency_param}"
+        query = urlencode({"from": "EUR", "to": ",".join(currencies)}, safe=",")
+        url = f"https://api.frankfurter.dev/v1/{date_str}?{query}"
         data = self._fetch_json(url)
         if not isinstance(data, dict):
             raise ValueError(f"Frankfurter API returned an invalid response for {date_str}: {data!r}")

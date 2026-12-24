@@ -4,7 +4,6 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
-from taxes.fx_rates import FALLBACK_FX_RATES
 
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
@@ -148,22 +147,19 @@ def detect_tax_year(dataframe: pl.DataFrame, requested_year: int | None = None) 
 
 
 def validate_data(dataframe: pl.DataFrame, amount_col: str, currency_col: str, type_col: str) -> None:
-    """Validate transaction data for completeness and known currencies."""
+    """Validate required transaction values."""
     issues: list[str] = []
 
     for column in (amount_col, currency_col, type_col):
         if column not in dataframe.columns:
             continue
-        null_mask = dataframe.get_column(column).is_null()
-        if null_mask.any():
-            numbers = _row_numbers(dataframe, null_mask)
+        values = dataframe.get_column(column)
+        missing = values.is_null()
+        if column == currency_col:
+            missing |= values.str.strip_chars() == ""
+        if missing.any():
+            numbers = _row_numbers(dataframe, missing)
             issues.append(f"Fehlende Werte in '{column}' (z.B. Zeile(n): {numbers})")
-
-    known_currencies = set(FALLBACK_FX_RATES[2025])
-    currencies = set(dataframe[currency_col].drop_nulls().unique().to_list())
-    unknown_currencies = currencies - known_currencies
-    if unknown_currencies:
-        issues.append(f"Unbekannte Währungen (kein FX-Kurs): {sorted(unknown_currencies)}")
 
     if issues:
         raise ValueError("Validierungsfehler:\n  - " + "\n  - ".join(issues))
