@@ -40,22 +40,22 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
     rt = result
     wts = rt.withholding_tax_summary
     kap = KAP_LINES.get(rt.tax_year)
-    logger.info("1. Dividenden (Bruttoerträge vor Quellensteuer):")
+    logger.info("1. Dividenden und Fondsausschüttungen")
     logger.info(
         f"   Anlage KAP ({line_label(kap.domestic_income if kap else None, 'Inländische Kapitalerträge ohne inländischen Steuerabzug')}): "
         f"{format_amount(rt.dividends.total_domestic_shares_without_tax, round_amount)}"
     )
-    if rt.dividends.total_domestic_shares_with_tax:
+    if rt.dividends.income_with_domestic_tax:
         taxed_label = line_label(
             kap.income_with_domestic_tax if kap else None, "Kapitalerträge mit inländischem Steuerabzug"
         )
         logger.info(
-            f"   Anlage KAP ({taxed_label}): {format_amount(rt.dividends.total_domestic_shares_with_tax, round_amount)}"
+            f"   Anlage KAP ({taxed_label}): {format_amount(rt.dividends.income_with_domestic_tax, round_amount)}"
         )
-    if rt.dividends.total_domestic_shares_unresolved:
+    if rt.dividends.income_with_unresolved_tax:
         logger.info(
             "   Dividenden mit ungeklärter Steuerzuordnung: "
-            f"{format_amount(rt.dividends.total_domestic_shares_unresolved, round_amount)}"
+            f"{format_amount(rt.dividends.income_with_unresolved_tax, round_amount)}"
         )
     logger.info(
         f"   Anlage KAP (Ausländische Dividenden): {format_amount(rt.dividends.total_foreign_shares, round_amount)}"
@@ -64,7 +64,12 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
         "   Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): "
         f"{format_amount(rt.dividends.total_funds, round_amount)}"
     )
-    zinsen_text = f"2. Anlage KAP (Ausländische Zinsen):   {format_amount(rt.interest.total, round_amount)}"
+    if rt.interest.income_with_domestic_tax:
+        taxed_label = line_label(kap.income_with_domestic_tax if kap else None, "Zinsen mit inländischem Steuerabzug")
+        logger.info(f"Anlage KAP ({taxed_label}): {format_amount(rt.interest.income_with_domestic_tax, round_amount)}")
+    zinsen_text = (
+        f"2. Anlage KAP (Ausländische Zinsen):   {format_amount(rt.interest.income_without_domestic_tax, round_amount)}"
+    )
     logger.info(zinsen_text)
     if columns.WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
         logger.info(

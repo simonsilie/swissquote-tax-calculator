@@ -208,3 +208,35 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     assert "&szlig;" not in content
     assert "&rarr;" not in content
     assert "&#220;" not in content
+
+
+def test_domestic_tax_on_interest_is_included_in_zeile_7(tmp_path: Path) -> None:
+    csv_path = tmp_path / "transactions.csv"
+    csv_path.write_text(
+        "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
+        "01-03-2025 09:00:00;Zinsen auf Einlagen;DE0007164600;73.625;-26.375;EUR\n"
+        "01-03-2025 09:00:00;Dividende;DE0007164600;73.625;-26.375;EUR\n"
+        "01-03-2025 09:00:00;Zinsen auf Einlagen;;10.00;0.00;EUR\n",
+        encoding="latin1",
+    )
+    rule_path = tmp_path / "rules.toml"
+    rule_path.write_text(
+        '[[security]]\nisin = "DE0007164600"\nsource_country = "DE"\n'
+        'tax_treatment = "domestic"\nmax_creditable_rate = 0.0\n',
+        encoding="utf-8",
+    )
+
+    result = calculate_taxes(
+        TaxConfig(csv_path, withholding_tax_rules_path=rule_path, fx_fetcher=FakeFXRateFetcher({}))
+    )
+    content = export_summary(result, tmp_path, round_amount=False, pdf_renderer=write_fake_pdf).read_text(
+        encoding="utf-8"
+    )
+    view = build_results_view(result, round_amount=False)
+
+    assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 200.00 EUR |" in content
+    assert "| Anlage KAP | 19 | Ausländische Kapitalerträge | 10.00 EUR |" in content
+    assert result.withholding_tax_summary.domestic_capital_gains_tax == 50
+    assert view.interest_metric.value == "10.00 EUR"
+    assert view.domestic_interest_metric is not None
+    assert view.domestic_interest_metric.value == "100.00 EUR"

@@ -42,9 +42,9 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
             "|----------|-------|-------------|--------|",
         ]
     )
-    if dividends.total_domestic_shares_with_tax:
+    if result.income_with_domestic_tax:
         line = kap.income_with_domestic_tax if kap else "—"
-        amount = fmt(dividends.total_domestic_shares_with_tax)
+        amount = fmt(result.income_with_domestic_tax)
         lines.append(f"| Anlage KAP | {line} | Kapitalerträge mit inländischem Steuerabzug | {amount} |")
 
     entries = (
@@ -75,15 +75,15 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
     for line, label, amount in entries:
         lines.append(f"| Anlage KAP | {line or '—'} | {label} | {fmt(amount)} |")
 
-    if dividends.total_domestic_shares_unresolved:
-        amount = fmt(dividends.total_domestic_shares_unresolved)
+    if dividends.income_with_unresolved_tax:
+        amount = fmt(dividends.income_with_unresolved_tax)
         lines.append(f"| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | {amount} |")
 
     lines.extend(
         [
             "",
             f"Ausländische Kapitalerträge = Dividenden {fmt(dividends.total_foreign_shares)}"
-            f" + Ausländische Zinsen {fmt(result.interest.total)}"
+            f" + Ausländische Zinsen {fmt(result.interest.income_without_domestic_tax)}"
             f" + Aktiengewinne {fmt(stock_gains)}"
             f" − Aktienverluste {fmt(stock_losses)}.",
             "",

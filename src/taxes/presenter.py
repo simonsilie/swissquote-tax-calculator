@@ -98,6 +98,7 @@ class ResultsView:
     foreign_income_metric: Metric
     withholding_tax: WithholdingTaxView | None
     stock_metrics: tuple[Metric, ...]
+    domestic_interest_metric: Metric | None = None
 
 
 @dataclass(frozen=True)
@@ -174,18 +175,18 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
             fmt(result.dividends.total_domestic_shares_without_tax),
         ),
     ]
-    if result.dividends.total_domestic_shares_with_tax:
+    if result.dividends.income_with_domestic_tax:
         dividend_metrics.append(
             Metric(
                 line_label(kap.income_with_domestic_tax if kap else None, "Mit inländischem Steuerabzug"),
-                fmt(result.dividends.total_domestic_shares_with_tax),
+                fmt(result.dividends.income_with_domestic_tax),
             ),
         )
-    if result.dividends.total_domestic_shares_unresolved:
+    if result.dividends.income_with_unresolved_tax:
         dividend_metrics.append(
             Metric(
                 "Dividenden mit ungeklärter Steuerzuordnung",
-                fmt(result.dividends.total_domestic_shares_unresolved),
+                fmt(result.dividends.income_with_unresolved_tax),
             ),
         )
     dividend_metrics.extend(
@@ -198,7 +199,15 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
     return ResultsView(
         tax_year=result.tax_year,
         dividend_metrics=tuple(dividend_metrics),
-        interest_metric=Metric("Ausländische Zinsen", fmt(result.interest.total)),
+        interest_metric=Metric("Ausländische Zinsen", fmt(result.interest.income_without_domestic_tax)),
+        domestic_interest_metric=(
+            Metric(
+                line_label(kap.income_with_domestic_tax if kap else None, "Zinsen mit inländischem Steuerabzug"),
+                fmt(result.interest.income_with_domestic_tax),
+            )
+            if result.interest.income_with_domestic_tax
+            else None
+        ),
         foreign_income_metric=Metric(
             line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge"),
             fmt(result.foreign_capital_income),

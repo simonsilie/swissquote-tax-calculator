@@ -16,6 +16,7 @@ from taxes.withholding_tax import (
     WithholdingTaxSummary,
     classify_embedded_withholding_taxes,
     classify_standalone_withholding_taxes,
+    has_embedded_domestic_tax,
     tag_dividend_forms,
 )
 
@@ -70,18 +71,22 @@ def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFram
     if columns.WITHHOLDING_TAX in dividends.columns:
         embedded = (
             dividends.with_row_index("_row")
-            .filter(domestic)
-            .select("_row", *booking_columns, (-pl.col(columns.WITHHOLDING_TAX).abs()).alias(columns.NET_AMOUNT))
+            .filter(domestic & (pl.col(columns.WITHHOLDING_TAX) < 0))
+            .select("_row", *booking_columns, pl.col(columns.WITHHOLDING_TAX).alias(columns.NET_AMOUNT))
         )
         bookings = pl.concat([bookings, embedded], how="vertical_relaxed")
 
-    charges: dict[tuple[str, str, Decimal], list[tuple[date, int]]] = defaultdict(list)
+    charges: dict[tuple[str, str], dict[Decimal, list[tuple[date, int]]]] = defaultdict(lambda: defaultdict(list))
+    refunds: dict[tuple[str, str], list[tuple[date, int, Decimal]]] = defaultdict(list)
     reversed_rows: list[int] = []
     # Pair equal amounts in their booking currency before using either EUR tax amount.
     bookings = bookings.sort(columns.DATE, columns.NET_AMOUNT).with_columns(pl.col(columns.DATE).dt.date())
     for row, isin, currency, day, amount in bookings.iter_rows():
-        key = (isin.upper(), currency, abs(amount))
-        candidates = charges[key]
+        if not isin:
+            continue
+        security = (isin.upper(), currency)
+        security_charges = charges[security]
+        candidates = security_charges[abs(amount)]
         if amount < 0:
             candidates.append((day, row))
         elif candidates and (candidates[-1][0] == day or candidates[0][0] == candidates[-1][0]):
@@ -92,6 +97,23 @@ def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFram
                 continue
             _, charge_row = candidates.pop()
             reversed_rows.extend((row, charge_row))
+        elif amount > 0:
+            credits = refunds[security]
+            credits.append((day, row, amount))
+            # A split refund must match exactly one charge that precedes its installments.
+            matches = [
+                (charge, charge_day, charge_row)
+                for charge, charge_rows in security_charges.items()
+                for charge_day, charge_row in charge_rows
+                if sum(credit for credit_day, _, credit in credits if credit_day >= charge_day) == charge
+            ]
+            if len(matches) == 1:
+                charge, charge_day, charge_row = matches[0]
+                security_charges[charge].remove((charge_day, charge_row))
+                reversed_rows.extend(
+                    [charge_row, *(credit_row for credit_day, credit_row, _ in credits if credit_day >= charge_day)]
+                )
+                refunds[security] = [credit for credit in credits if credit[0] < charge_day]
     return reversed_rows
 
 
@@ -99,22 +121,16 @@ def _summarize_dividends(
     dividends: pl.DataFrame, standalone_taxes: pl.DataFrame, tax_summary: WithholdingTaxSummary, rules: SecurityTaxRules
 ) -> DividendSummary:
     tagged = tag_dividend_forms(dividends, rules)
-    domestic_shares = tagged.filter(pl.col(columns.FORM) == DOMESTIC_SHARE_FORM)
-    foreign_shares = tagged.filter(pl.col(columns.FORM) == FOREIGN_SHARE_FORM)
-    funds = tagged.filter(pl.col(columns.FORM) == FUND_FORM)
+    form = pl.col(columns.FORM)
     capital_gains_tax = pl.col(columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR)
-    has_domestic_tax = (
-        capital_gains_tax > 0 if columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR in domestic_shares else pl.lit(False)
-    )
+    has_domestic_tax = has_embedded_domestic_tax(tagged)
     unresolved = pl.lit(False)
-    if columns.ISIN in domestic_shares.columns and not standalone_taxes.is_empty():
+    if columns.ISIN in tagged.columns and not standalone_taxes.is_empty():
         isin = pl.col(columns.ISIN).cast(pl.String).str.to_uppercase()
         date = pl.col(columns.DATE).dt.date()
         payment = pl.struct(isin, date)
         dividend_dates = (
-            domestic_shares.select(isin, date)
-            .group_by(columns.ISIN)
-            .agg(pl.col(columns.DATE).unique().alias("_dividend_dates"))
+            tagged.select(isin, date).group_by(columns.ISIN).agg(pl.col(columns.DATE).unique().alias("_dividend_dates"))
         )
         dates = pl.col("_dividend_dates")
         balances = (
@@ -140,6 +156,21 @@ def _summarize_dividends(
         unresolved = ambiguous & ~has_domestic_tax
         has_domestic_tax |= has_charge & ~ambiguous
 
+    fund_type = pl.col(columns.FUND_TYPE)
+    unresolved |= has_domestic_tax & (form == FUND_FORM) & fund_type.is_null()
+    has_domestic_tax &= ~unresolved
+
+    domestic_shares = tagged.filter(form == DOMESTIC_SHARE_FORM)
+    foreign_shares = tagged.filter((form == FOREIGN_SHARE_FORM) & ~has_domestic_tax & ~unresolved)
+    funds = tagged.filter((form == FUND_FORM) & ~has_domestic_tax & ~unresolved)
+
+    other_taxed = tagged.filter(has_domestic_tax & (form != DOMESTIC_SHARE_FORM))
+    other_taxed_income = _gross_total(other_taxed.filter(form == FOREIGN_SHARE_FORM))
+    for (kind,), distributions in other_taxed.filter(form == FUND_FORM).group_by(columns.FUND_TYPE):
+        taxable = FundDistributionSummary(_gross_total(distributions), TEILFREISTELLUNG_RATES[kind]).taxable
+        assert taxable is not None
+        other_taxed_income += taxable
+
     fund_distributions = {}
     for (fund_type,), distributions in funds.group_by(columns.FUND_TYPE):
         gross = _gross_total(distributions)
@@ -147,7 +178,14 @@ def _summarize_dividends(
         fund_distributions[fund_type] = FundDistributionSummary(gross, rate)
 
     return DividendSummary(
-        transactions=tagged,
+        transactions=tagged.with_columns(
+            pl.when(unresolved)
+            .then(pl.lit("Steuerzuordnung ungeklärt"))
+            .when(has_domestic_tax)
+            .then(pl.lit("Anlage KAP mit inländischem Steuerabzug"))
+            .otherwise(form)
+            .alias(columns.FORM)
+        ),
         domestic_shares=domestic_shares,
         foreign_shares=foreign_shares,
         funds=funds,
@@ -157,6 +195,8 @@ def _summarize_dividends(
         total_foreign_shares=_gross_total(foreign_shares),
         tax_summary=tax_summary,
         fund_distributions=fund_distributions,
+        other_income_with_domestic_tax=other_taxed_income,
+        other_income_unresolved=_gross_total(tagged.filter((form != DOMESTIC_SHARE_FORM) & unresolved)),
     )
 
 

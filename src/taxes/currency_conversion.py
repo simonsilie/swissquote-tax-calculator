@@ -43,7 +43,7 @@ def _gross_booking_amount(dataframe: pl.DataFrame) -> pl.Expr:
     if columns.WITHHOLDING_TAX not in dataframe.columns:
         return net
     recognized = pl.col(columns.TAX_TREATMENT).is_in(["domestic", "foreign"])
-    return net + pl.when(recognized).then(pl.col(columns.WITHHOLDING_TAX).abs().fill_null(0)).otherwise(0)
+    return net - pl.when(recognized).then(pl.col(columns.WITHHOLDING_TAX).fill_null(0)).otherwise(0)
 
 
 def sum_eur_amounts(dataframe: pl.DataFrame, eur_col: str) -> Fraction:

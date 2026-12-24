@@ -29,10 +29,10 @@ class DividendSummary:
     """Dividend income grouped by the German tax form it is reported on.
 
     ``transactions`` holds every dividend of the tax year including the
-    ``Formular`` and ``Fundart`` tag columns. The three frames split it by
-    form: domestic shares (Anlage KAP inländisch), foreign shares (Anlage
-    KAP ausländisch), and funds/ETFs (Anlage KAP-INV). ``tax_summary``
-    contains the withholding tax embedded in the dividend rows.
+    ``Formular`` and ``Fundart`` tag columns. ``domestic_shares`` includes all
+    German share dividends. ``foreign_shares`` and ``funds`` hold the rows for
+    Anlage KAP ausländisch and KAP-INV, respectively. ``tax_summary`` contains
+    the withholding tax embedded in the dividend rows.
     """
 
     transactions: pl.DataFrame
@@ -45,6 +45,16 @@ class DividendSummary:
     total_domestic_shares_with_tax: Amount = ZERO
     total_domestic_shares_unresolved: Amount = ZERO
     fund_distributions: dict[str | None, FundDistributionSummary] = field(default_factory=dict)
+    other_income_with_domestic_tax: Amount = ZERO
+    other_income_unresolved: Amount = ZERO
+
+    @property
+    def income_with_domestic_tax(self) -> Fraction:
+        return Fraction(self.total_domestic_shares_with_tax) + Fraction(self.other_income_with_domestic_tax)
+
+    @property
+    def income_with_unresolved_tax(self) -> Fraction:
+        return Fraction(self.total_domestic_shares_unresolved) + Fraction(self.other_income_unresolved)
 
     @property
     def total_funds(self) -> Fraction:
@@ -66,6 +76,11 @@ class InterestSummary:
     transactions: pl.DataFrame
     total: Amount
     tax_summary: WithholdingTaxSummary
+    income_with_domestic_tax: Amount = ZERO
+
+    @property
+    def income_without_domestic_tax(self) -> Fraction:
+        return Fraction(self.total) - Fraction(self.income_with_domestic_tax)
 
 
 @dataclass(frozen=True)
@@ -109,10 +124,14 @@ class Result:
         return self.dividends.tax_summary + self.interest.tax_summary + self.standalone_tax_summary
 
     @property
+    def income_with_domestic_tax(self) -> Fraction:
+        return self.dividends.income_with_domestic_tax + Fraction(self.interest.income_with_domestic_tax)
+
+    @property
     def foreign_capital_income(self) -> Fraction:
         return (
             Fraction(self.dividends.total_foreign_shares)
-            + Fraction(self.interest.total)
+            + self.interest.income_without_domestic_tax
             + Fraction(self.stock_sales.total)
         )
 

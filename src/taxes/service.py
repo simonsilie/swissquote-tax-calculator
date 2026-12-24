@@ -11,15 +11,13 @@ from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
 from taxes.money import AMOUNT_DTYPE, sum_amounts
 from taxes.result import InterestSummary, Result, StockSalesSummary
 from taxes.stock_sales import calculate_realized_stock_results
-from taxes.transactions import detect_tax_year, load_csv
+from taxes.transactions import PURCHASE_TYPES, SALE_TYPES, detect_tax_year, load_csv
 from taxes.tax_rules import SecurityTaxRules, load_security_tax_rules
-from taxes.withholding_tax import classify_embedded_withholding_taxes
+from taxes.withholding_tax import classify_embedded_withholding_taxes, has_embedded_domestic_tax
 
 DIVIDEND_TYPES: list[str] = ["Dividende"]
 INTEREST_TYPES: list[str] = ["Zinsen auf Einlagen"]
 WITHHOLDING_TAX_TYPES: list[str] = ["Steuerrückbehalt", "Quellensteuer", "Withholding Tax"]
-PURCHASE_TYPES: list[str] = ["Kauf"]
-SALE_TYPES: list[str] = ["Verkauf"]
 DEFAULT_WITHHOLDING_TAX_RULES_FILE = Path("withholding-tax-rules.toml")
 
 
@@ -141,5 +139,10 @@ def _summarize_interest(interest: pl.DataFrame, rules: SecurityTaxRules) -> Inte
     classified, tax_summary = classify_embedded_withholding_taxes(interest, rules)
     classified = add_gross_income(classified)
     return InterestSummary(
-        transactions=classified, total=sum_eur_amounts(classified, columns.GROSS_AMOUNT_EUR), tax_summary=tax_summary
+        transactions=classified,
+        total=sum_eur_amounts(classified, columns.GROSS_AMOUNT_EUR),
+        tax_summary=tax_summary,
+        income_with_domestic_tax=sum_eur_amounts(
+            classified.filter(has_embedded_domestic_tax(classified)), columns.GROSS_AMOUNT_EUR
+        ),
     )

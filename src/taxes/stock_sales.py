@@ -60,15 +60,17 @@ def calculate_realized_stock_results(
     if missing:
         raise ValueError(f"Fehlende Spalten für die Aktienverkäufe: {missing}")
 
-    if security_transactions[columns.ISIN].is_null().any() or security_transactions[columns.QUANTITY].is_null().any():
+    if (security_transactions[columns.ISIN].str.strip_chars().fill_null("") == "").any() or security_transactions[
+        columns.QUANTITY
+    ].is_null().any():
         raise ValueError("Aktienkäufe und -verkäufe benötigen ISIN und Anzahl")
 
     transactions = security_transactions.sort(columns.DATE).to_dicts()
-    lots_by_isin: dict[str, deque[dict[str, Decimal]]] = {}
+    lots_by_isin: dict[str, deque[tuple[bool, dict[str, Decimal]]]] = {}
     results: list[dict[str, object]] = []
 
     for transaction in transactions:
-        isin = str(transaction[columns.ISIN])
+        isin = str(transaction[columns.ISIN]).strip()
         quantity = _to_decimal(transaction[columns.QUANTITY])
         transaction_type = str(transaction[columns.TRANSACTION_TYPE])
         if quantity <= QUANTITY_ZERO:
@@ -76,19 +78,22 @@ def calculate_realized_stock_results(
 
         if transaction_type in purchase_types:
             cost_eur = _to_decimal(transaction[columns.NET_AMOUNT_EUR], AMOUNT_PRECISION).copy_negate()
-            lots_by_isin.setdefault(isin, deque()).append({"quantity": quantity, "cost_eur": cost_eur})
+            legacy = transaction[columns.DATE].year < 2009
+            lots_by_isin.setdefault(isin, deque()).append((legacy, {"quantity": quantity, "cost_eur": cost_eur}))
             continue
 
         remaining_quantity = quantity
         acquisition_cost_eur = Decimal("0")
         lots = lots_by_isin.get(isin, deque())
         while remaining_quantity > QUANTITY_ZERO and lots:
-            lot = lots[0]
+            legacy, lot = lots[0]
+            if legacy:
+                raise ValueError(f"Aktienverkauf von {isin} betrifft einen Altbestand mit Anschaffung vor 2009.")
             matched_quantity = min(remaining_quantity, lot["quantity"])
             # cost_eur is total cost for the lot. Allocate rounded cents once and
             # subtract exactly that allocation so the lot's total cost is conserved
             # and a later sale cannot reuse it.
-            matched_cost = _round_decimal(lot["cost_eur"] * (matched_quantity / lot["quantity"]), AMOUNT_PRECISION)
+            matched_cost = _round_decimal(lot["cost_eur"] * matched_quantity / lot["quantity"], AMOUNT_PRECISION)
             acquisition_cost_eur += matched_cost
             lot["cost_eur"] = lot["cost_eur"] - matched_cost
             lot["quantity"] = _round_decimal(lot["quantity"] - matched_quantity)
