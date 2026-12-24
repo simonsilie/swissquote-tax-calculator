@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 
 import polars as pl
 
 from taxes.withholding_tax import WithholdingTaxSummary
-
-if TYPE_CHECKING:
-    from taxes.service import TaxConfig
 
 
 @dataclass(frozen=True)
@@ -73,12 +69,10 @@ class Result:
 
     Income categories are grouped into dedicated summaries; standalone
     withholding-tax bookings stay on the result because they belong to no
-    income category. ``config`` echoes the configuration that produced the
-    result so display code can address the transaction columns.
+    income category.
     """
 
     tax_year: int
-    config: TaxConfig
     df: pl.DataFrame
     tax_year_df: pl.DataFrame
     dividends: DividendSummary

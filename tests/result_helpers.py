@@ -1,12 +1,10 @@
 """Explicit calculation results for presentation tests, without running the pipeline."""
 
 from datetime import datetime
-from pathlib import Path
 
 import polars as pl
 
 from taxes.result import DividendSummary, InterestSummary, Result, StockSalesSummary
-from taxes.service import TaxConfig
 from taxes.withholding_tax import WithholdingTaxSummary
 
 
@@ -61,7 +59,6 @@ def sample_result(*, with_tax: bool = True, swiss: bool = False) -> Result:
     )
     return Result(
         tax_year=2025,
-        config=TaxConfig(csv_file=Path("transactions.csv")),
         df=transactions,
         tax_year_df=transactions,
         dividends=DividendSummary(

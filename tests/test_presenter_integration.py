@@ -11,22 +11,22 @@ from tests.fakes import write_fake_pdf
 from tests.result_helpers import sample_result
 
 
-def test_calculate_passes_the_app_options_to_the_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_calculate_passes_the_selected_tax_year_to_the_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange: exercise the app wrapper with a real CSV and an isolated cache path.
     csv_file = tmp_path / "transactions.csv"
     csv_file.write_text(
         "Datum;Transaktionen;Name;ISIN;Nettobetrag;Währung\n"
+        "31-12-2024 15:57:09;Dividende;DE Aktie;DE0000000001;70.00;EUR\n"
         "31-12-2025 15:57:09;Dividende;DE Aktie;DE0000000001;100.00;EUR\n",
         encoding="latin1",
     )
     monkeypatch.setattr(fx_rates, "CACHE_FILE", tmp_path / "fx_rates.json")
 
     # Act
-    result = calculate(csv_file, tax_year=2025, round_amount=True)
+    result = calculate(csv_file, tax_year=2025)
 
     # Assert
     assert result.tax_year == 2025
-    assert result.config.round_amount is True
     assert result.dividends.total_domestic_shares == pytest.approx(100.0)
 
 
@@ -57,14 +57,14 @@ def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:
         barrier.wait(timeout=10)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first_export = pool.submit(summary_downloads, first, pdf_renderer=overlapping_renderer)
+        first_export = pool.submit(summary_downloads, first, round_amount=True, pdf_renderer=overlapping_renderer)
         second_export = pool.submit(summary_downloads, second, pdf_renderer=overlapping_renderer)
         first_downloads = first_export.result(timeout=20)
         second_downloads = second_export.result(timeout=20)
 
     for downloads, own_year, own_amount, other_year, other_amount in (
-        (first_downloads, b"2025", b"7.50 EUR", b"2026", b"15.00 EUR"),
-        (second_downloads, b"2026", b"15.00 EUR", b"2025", b"7.50 EUR"),
+        (first_downloads, b"2025", b"8 EUR", b"2026", b"15.00 EUR"),
+        (second_downloads, b"2026", b"15.00 EUR", b"2025", b"8 EUR"),
     ):
         for document in downloads:
             assert b"Steuerjahr " + own_year in document

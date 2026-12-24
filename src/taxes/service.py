@@ -29,7 +29,6 @@ DEFAULT_WITHHOLDING_TAX_RULES_FILE = Path("withholding-tax-rules.toml")
 class TaxConfig:
     csv_file: Path
     tax_year: int | None = None
-    round_amount: bool = False
     withholding_tax_rules_path: Path | None = None
     fx_fetcher: FXRateFetcher | None = None
 
@@ -69,7 +68,6 @@ def evaluate_transactions(
 
     return Result(
         tax_year=tax_year,
-        config=config,
         df=transactions,
         tax_year_df=tax_year_transactions,
         dividends=dividends,
