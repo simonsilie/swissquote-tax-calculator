@@ -35,12 +35,16 @@ def evaluate_dividends(
             for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
         ]
         if any(row < dividends.height for row in reversed_rows):
-            dividends = dividends.with_row_index("_row").with_columns(net_tax).drop("_row")
-            dividend_tax_summary = dividend_tax_summary.with_domestic_amounts(dividends)
-        standalone_taxes = (
-            standalone_taxes.with_row_index("_row", offset=dividends.height).with_columns(net_tax).drop("_row")
+            dividends = dividends.with_row_index("_row")
+            dividend_tax_summary = dividend_tax_summary.with_domestic_amounts(
+                dividends.filter(~pl.col("_row").is_in(reversed_rows)), embedded=True
+            )
+            dividends = dividends.with_columns(net_tax).drop("_row")
+        standalone_taxes = standalone_taxes.with_row_index("_row", offset=dividends.height)
+        standalone_tax_summary = standalone_tax_summary.with_domestic_amounts(
+            standalone_taxes.filter(~pl.col("_row").is_in(reversed_rows)), embedded=False
         )
-        standalone_tax_summary = standalone_tax_summary.with_domestic_amounts(standalone_taxes)
+        standalone_taxes = standalone_taxes.with_columns(net_tax).drop("_row")
 
     return (
         _summarize_dividends(dividends, standalone_taxes, dividend_tax_summary, rules),
