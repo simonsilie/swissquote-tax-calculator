@@ -12,11 +12,8 @@ from taxes.money import AMOUNT_DTYPE, sum_amounts
 from taxes.result import InterestSummary, Result, StockSalesSummary
 from taxes.stock_sales import calculate_realized_stock_results
 from taxes.transactions import detect_tax_year, load_csv
-from taxes.withholding_tax import (
-    SecurityTaxRules,
-    classify_embedded_withholding_taxes,
-    load_security_tax_rules,
-)
+from taxes.tax_rules import SecurityTaxRules, load_security_tax_rules
+from taxes.withholding_tax import classify_embedded_withholding_taxes
 
 DIVIDEND_TYPES: list[str] = ["Dividende"]
 INTEREST_TYPES: list[str] = ["Zinsen auf Einlagen"]
