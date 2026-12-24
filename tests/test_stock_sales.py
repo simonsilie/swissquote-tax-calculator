@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 import polars as pl
+import pytest
 
 from taxes.stock_sales import calculate_realized_stock_results
 from tests.cli_test_helpers import run_cli
@@ -81,3 +82,25 @@ def test_integration_stock_sales_can_use_historical_purchase_lots() -> None:
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "Realisierte Gewinne/Verluste aus Aktienverkäufen: 50.00 EUR" in result.stdout
+
+
+@pytest.mark.parametrize("purchase_year", [2008, 2009])
+def test_fifo_handles_acquisition_cutoff_and_half_cent_cost(purchase_year: int) -> None:
+    dataframe = pl.DataFrame(
+        {
+            "Datum": [date(purchase_year, 12, 31), date(2025, 1, 1)],
+            "Transaktionen": ["Kauf", "Verkauf"],
+            "ISIN": ["DE0000000001"] * 2,
+            "Anzahl": [14.0, 5.0],
+            "Nettobetrag_EUR": [-140.07, 100.0],
+        }
+    )
+
+    if purchase_year == 2008:
+        with pytest.raises(ValueError, match="DE0000000001.*Altbestand.*vor 2009"):
+            calculate_realized_stock_results(dataframe, ["Kauf"], ["Verkauf"])
+    else:
+        results = calculate_realized_stock_results(dataframe, ["Kauf"], ["Verkauf"])
+
+        assert results["Anschaffungskosten_EUR"].item() == Decimal("50.03")
+        assert results["Gewinn_Verlust_EUR"].item() == Decimal("49.97")

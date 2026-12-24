@@ -59,10 +59,7 @@ class WithholdingTaxSummary:
         amount, rate, _ = _booking_amounts(transactions, embedded=embedded)
         rows = transactions.filter(pl.col(columns.TAX_TREATMENT) == "domestic").select(amount, rate)
         domestic = sum(
-            (
-                (abs(Fraction(tax)) if embedded else -Fraction(tax)) / Fraction(fx_rate)
-                for tax, fx_rate in rows.iter_rows()
-            ),
+            (-Fraction(tax) / Fraction(fx_rate) for tax, fx_rate in rows.iter_rows()),
             Fraction(),
         )
         capital_gains_tax = domestic / Fraction(CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER)
@@ -128,6 +125,13 @@ def classify_embedded_withholding_taxes(
     return _classify_withholding_taxes(dataframe, rules, embedded=True)
 
 
+def has_embedded_domestic_tax(dataframe: pl.DataFrame) -> pl.Expr:
+    if columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR not in dataframe:
+        return pl.lit(False)
+    tax = pl.col(columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR)
+    return (tax > 0) | ((tax < 0) & (pl.col(columns.NET_AMOUNT) < 0))
+
+
 def classify_standalone_withholding_taxes(
     dataframe: pl.DataFrame, rules: SecurityTaxRules
 ) -> tuple[pl.DataFrame, WithholdingTaxSummary]:
@@ -155,7 +159,7 @@ def _classify_withholding_taxes(
     foreign_treatment = "foreign" if embedded else "foreign_without_gross_income"
     classified = (
         dataframe.hstack(matched_rules)
-        .with_columns(amount.abs().fill_null(0).alias("_raw_tax"))
+        .with_columns((-amount).fill_null(0).alias("_raw_tax"))
         .with_columns(
             pl.col("source_country").alias(columns.SOURCE_COUNTRY),
             pl.when(presence == 0)
@@ -172,11 +176,13 @@ def _classify_withholding_taxes(
     treatment = pl.col(columns.TAX_TREATMENT)
     foreign = treatment == foreign_treatment
     if embedded:
-        gross_income = pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE).abs().fill_null(0) + raw_tax
-        creditable_rate = pl.col("max_creditable_rate").cast(pl.String).cast(AMOUNT_DTYPE)
+        gross_income = pl.col(columns.NET_AMOUNT_EUR).cast(AMOUNT_DTYPE).fill_null(0) + raw_tax
+        creditable = pl.min_horizontal(
+            raw_tax.abs(), gross_income.abs() * pl.col("max_creditable_rate").cast(pl.String).cast(AMOUNT_DTYPE)
+        )
         classified = classified.with_columns(
-            pl.when(foreign & (raw_tax > 0))
-            .then(pl.min_horizontal(raw_tax, gross_income * creditable_rate))
+            pl.when(foreign)
+            .then(pl.when(raw_tax < 0).then(-creditable).otherwise(creditable))
             .otherwise(0)
             .alias(columns.CREDITABLE_TAX_EUR),
         ).with_columns(
@@ -189,9 +195,9 @@ def _classify_withholding_taxes(
     domestic_tax = pl.col("_domestic_tax")
     capital_gains_tax = domestic_tax / CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER
     classified = classified.with_columns(
-        pl.when(treatment == "domestic").then(raw_tax if embedded else -amount).otherwise(0).alias("_domestic_tax"),
+        pl.when(treatment == "domestic").then(raw_tax).otherwise(0).alias("_domestic_tax"),
         pl.when(treatment.is_in(["unclassified", "foreign_without_gross_income"]))
-        .then(raw_tax)
+        .then(raw_tax.abs())
         .otherwise(0)
         .alias(columns.UNCLASSIFIED_TAX_EUR),
     ).with_columns(
@@ -236,13 +242,15 @@ def _summarize_non_domestic_tax(dataframe: pl.DataFrame, *, embedded: bool) -> W
     country_totals: dict[str, Fraction] = defaultdict(Fraction)
     for treatment, country, max_rate, tax, rate, net in rows.iter_rows():
         exchange_rate = Fraction(rate)
-        withheld = abs(Fraction(tax))
+        withheld = -Fraction(tax) if embedded else abs(Fraction(tax))
         withheld_eur = withheld / exchange_rate
         if treatment != "foreign":
-            unclassified += withheld_eur
+            unclassified += abs(withheld_eur)
             continue
         # The same exchange rate applies to the withheld tax and its gross-income cap.
-        creditable = min(withheld, (abs(Fraction(net)) + withheld) * Fraction(str(max_rate))) / exchange_rate
+        creditable = min(abs(withheld), abs(Fraction(net) + withheld) * Fraction(str(max_rate))) / exchange_rate
+        if withheld < 0:
+            creditable = -creditable
         excess = withheld_eur - creditable
         creditable_total += creditable
         excess_total += excess

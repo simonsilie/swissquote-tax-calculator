@@ -6,6 +6,9 @@ from loguru import logger
 from taxes import columns
 from taxes.money import AMOUNT_DTYPE
 
+PURCHASE_TYPES: list[str] = ["Kauf"]
+SALE_TYPES: list[str] = ["Verkauf"]
+
 DATE_FORMAT = "%d-%m-%Y %H:%M:%S"
 _ROW_NUMBER_LIMIT = 10
 # CSV line numbering: line 1 is the header, data rows start at line 2.
@@ -60,6 +63,11 @@ def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
     dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT, AMOUNT_DTYPE)
     dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX, AMOUNT_DTYPE)
     dataframe = _parse_numeric_column(dataframe, columns.QUANTITY, pl.Float64())
+    dataframe = dataframe.with_columns(
+        pl.col(column).str.strip_chars()
+        for column in (columns.TRANSACTION_TYPE, columns.ISIN)
+        if column in dataframe.columns
+    )
     validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
     return dataframe.drop(_CSV_ROW) if tax_year is not None else dataframe
@@ -153,11 +161,20 @@ def validate_data(dataframe: pl.DataFrame, amount_col: str, currency_col: str, t
             continue
         values = dataframe.get_column(column)
         missing = values.is_null()
-        if column == currency_col:
+        if column in (currency_col, type_col):
             missing |= values.str.strip_chars() == ""
         if missing.any():
             numbers = _row_numbers(dataframe, missing)
             issues.append(f"Fehlende Werte in '{column}' (z.B. Zeile(n): {numbers})")
+
+    if type_col in dataframe.columns:
+        trades = dataframe.get_column(type_col).str.strip_chars().is_in(PURCHASE_TYPES + SALE_TYPES)
+        if columns.ISIN in dataframe.columns:
+            isins = dataframe.get_column(columns.ISIN).str.strip_chars()
+            trades &= isins.fill_null("") == ""
+        if trades.any():
+            numbers = _row_numbers(dataframe, trades)
+            issues.append(f"Fehlende Werte in '{columns.ISIN}' für Aktienkäufe/-verkäufe (z.B. Zeile(n): {numbers})")
 
     if issues:
         raise ValueError("Validierungsfehler:\n  - " + "\n  - ".join(issues))

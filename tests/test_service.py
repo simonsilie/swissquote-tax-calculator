@@ -55,11 +55,14 @@ def test_evaluate_transactions_reports_the_selected_tax_year_in_eur() -> None:
 
 @pytest.mark.parametrize("embedded", [False, True])
 @pytest.mark.parametrize("rebooked", [False, True])
-def test_domestic_tax_reversal_matches_in_booking_currency(embedded: bool, rebooked: bool) -> None:
+@pytest.mark.parametrize("refunds", [(26.375,), (25.0, 1.375)])
+def test_domestic_tax_reversal_matches_in_booking_currency(
+    embedded: bool, rebooked: bool, refunds: tuple[float, ...]
+) -> None:
     rows = [(datetime(2026, 6, 30, 9), "Dividende", 83.625 if embedded else 110.0, -26.375 if embedded else 0.0)]
     if not embedded:
         rows.append((datetime(2026, 6, 30, 12), "Steuerrückbehalt", -26.375, 0.0))
-    rows.append((datetime(2026, 7, 1), "Steuerrückbehalt", 26.375, 0.0))
+    rows.extend((datetime(2026, 7, 1), "Steuerrückbehalt", refund, 0.0) for refund in refunds)
     if rebooked:
         rows.append((datetime(2026, 7, 2), "Steuerrückbehalt", -26.375, 0.0))
     data = pl.DataFrame(rows, schema=["Datum", "Transaktionen", "Nettobetrag", "Kosten"], orient="row").with_columns(
@@ -118,3 +121,94 @@ def test_fifo_uses_prior_year_purchases_and_skips_later_sales(later_sale_is_fund
     assert result.stock_sales.gains == pytest.approx(20.0)
     assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
     assert result.df["Datum"].dt.year().to_list() == [2024, 2025]
+
+
+def test_cancelled_foreign_dividend_nets_income_and_tax() -> None:
+    data = transactions(
+        Datum=[datetime(2025, 3, 1), datetime(2025, 3, 2)],
+        Transaktionen=["Dividende"] * 2,
+        ISIN=["US0000000001"] * 2,
+        Anzahl=[1.0] * 2,
+        Nettobetrag=[85.0, -85.0],
+        Kosten=[-15.0, 15.0],
+        Währung=["EUR"] * 2,
+    )
+    rules = SecurityTaxRules(country_rules={"US": SecurityTaxRule("US", "foreign", 0.15)})
+
+    result = evaluate_transactions(data, rules, FakeFXRateFetcher({}))
+
+    assert result.foreign_capital_income == 0
+    assert result.withholding_tax_summary.foreign_creditable == 0
+    assert result.dividends.transactions["Bruttobetrag_EUR"].to_list() == [100, -100]
+    assert result.dividends.transactions["Anrechenbare_Quellensteuer_EUR"].to_list() == [15, -15]
+
+
+@pytest.mark.parametrize(("instrument", "fund_type", "taxable"), [("share", None, 100), ("fund", "equity", 70)])
+@pytest.mark.parametrize("embedded", [True, False])
+def test_foreign_security_with_domestic_tax_goes_to_kap(
+    instrument: str, fund_type: str | None, taxable: int, embedded: bool
+) -> None:
+    isin = "US0000000001"
+    data = transactions(
+        Datum=[datetime(2025, 3, 1)] * 2,
+        Transaktionen=["Dividende", "Steuerrückbehalt"],
+        ISIN=[isin] * 2,
+        Anzahl=[1.0] * 2,
+        Nettobetrag=[73.625, 0.0] if embedded else [100.0, -26.375],
+        Kosten=[-26.375, 0.0] if embedded else [0.0, 0.0],
+        Währung=["EUR"] * 2,
+    )
+    rules = SecurityTaxRules({isin: SecurityTaxRule("US", "domestic", 0.0, instrument, fund_type)})
+
+    result = evaluate_transactions(data, rules, FakeFXRateFetcher({}))
+
+    assert result.dividends.income_with_domestic_tax == taxable
+    assert result.foreign_capital_income == 0
+    assert result.dividends.fund_distributions == {}
+    assert result.withholding_tax_summary.domestic_capital_gains_tax == 25
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+def test_split_refund_matches_one_of_two_open_charges(embedded: bool) -> None:
+    rows = []
+    for day, gross, tax in [(1, 200.0, 52.75), (2, 100.0, 26.375)]:
+        payment = datetime(2025, 3, day, 9)
+        if embedded:
+            rows.append((payment, "Dividende", gross - tax, -tax))
+        else:
+            rows.extend([(payment, "Dividende", gross, 0.0), (payment, "Steuerrückbehalt", -tax, 0.0)])
+    rows.extend(
+        [
+            (datetime(2025, 3, 3), "Steuerrückbehalt", 25.0, 0.0),
+            (datetime(2025, 3, 4), "Steuerrückbehalt", 1.375, 0.0),
+        ]
+    )
+    data = pl.DataFrame(rows, schema=["Datum", "Transaktionen", "Nettobetrag", "Kosten"], orient="row").with_columns(
+        pl.lit("DE0007164600").alias("ISIN"),
+        pl.lit("EUR").alias("Währung"),
+    )
+    rules = SecurityTaxRules({"DE0007164600": SecurityTaxRule("DE", "domestic", 0.0)})
+
+    result = evaluate_transactions(data, rules, FakeFXRateFetcher({}))
+
+    assert result.income_with_domestic_tax == 200
+    assert result.dividends.total_domestic_shares_without_tax == 100
+    assert result.withholding_tax_summary.domestic == 52.75
+
+
+def test_unclassified_costs_for_distinct_isins_do_not_cancel_warning() -> None:
+    data = transactions(
+        Datum=[datetime(2025, 3, 1)] * 2,
+        Transaktionen=["Dividende"] * 2,
+        ISIN=["US0000000001", "US0000000002"],
+        Anzahl=[1.0] * 2,
+        Nettobetrag=[85.0, 85.0],
+        Kosten=[-15.0, 15.0],
+        Währung=["EUR"] * 2,
+    )
+
+    result = evaluate_transactions(data, SecurityTaxRules(), FakeFXRateFetcher({}))
+
+    warning = result.unclassified_withholding_tax_warning
+    assert warning is not None
+    assert warning.amount == 30

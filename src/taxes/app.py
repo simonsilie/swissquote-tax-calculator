@@ -46,11 +46,14 @@ def _display_withholding_tax(view: WithholdingTaxView) -> None:
 
 
 def _display_results(view: ResultsView) -> None:
-    st.subheader("1. Dividenden (Bruttoerträge vor Quellensteuer):")
+    st.subheader("1. Dividenden und Fondsausschüttungen")
     _metric_row(view.dividend_metrics)
 
-    st.subheader("2. Anlage KAP - Ausländische Zinsen")
-    _metric_row((view.interest_metric,))
+    st.subheader("2. Anlage KAP - Zinsen")
+    interest_metrics = (view.interest_metric,)
+    if view.domestic_interest_metric is not None:
+        interest_metrics += (view.domestic_interest_metric,)
+    _metric_row(interest_metrics)
 
     if view.withholding_tax is not None:
         _display_withholding_tax(view.withholding_tax)
