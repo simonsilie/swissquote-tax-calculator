@@ -73,6 +73,19 @@ def test_unmapped_isin_tax_is_not_credited_without_a_rule(tmp_path: Path) -> Non
     assert isinstance(result.df, pl.DataFrame)
 
 
+def test_calculate_taxes_accepts_a_currency_supported_by_the_injected_source(tmp_path: Path) -> None:
+    csv_file = tmp_path / "transactions.csv"
+    csv_file.write_text(
+        "Datum;Transaktionen;Nettobetrag;Währung\n31-12-2025 15:57:09;Zinsen auf Einlagen;85.00;GBP\n",
+        encoding="latin1",
+    )
+    config = TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"GBP": 0.85}))
+
+    result = calculate_taxes(config)
+
+    assert result.interest.total == pytest.approx(100.0)
+
+
 def test_fund_sales_are_not_reported_as_stock_sales(tmp_path: Path) -> None:
     """Sales of securities flagged ``instrument = "fund"`` abort instead of misreporting."""
     csv_file = tmp_path / "transactions.csv"

@@ -461,6 +461,17 @@ def test_missing_values_are_reported_with_row_numbers() -> None:
     assert "Zeile(n): [3]" in result.stderr
 
 
+def test_missing_exchange_rate_is_reported_by_the_offline_source() -> None:
+    csv_content = """Datum;Transaktionen;Nettobetrag;Währung
+31-12-2025 15:57:09;Zinsen auf Einlagen;85.00;GBP
+"""
+
+    result = run_cli(csv_content, [])
+
+    assert result.returncode != 0
+    assert "No offline FX rate for 'GBP' on 2025-12-31" in result.stderr
+
+
 def test_negative_amounts_and_swissquote_conventions_parse() -> None:
     """Negative amounts, decimal commas, and '-' placeholders parse correctly."""
     csv_content = """Datum;Transaktionen;Name;ISIN;Anzahl;Nettobetrag;Kosten;Währung
