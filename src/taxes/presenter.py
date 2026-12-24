@@ -19,7 +19,7 @@ import polars as pl
 from taxes import columns
 from taxes.elster_export import export_elster_mapping
 from taxes.elster_forms import KAP_LINES, line_label
-from taxes.reporting import format_amount
+from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
 
@@ -161,8 +161,8 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
                 ),
                 Metric("Summe dt. KapSt + Soli", fmt(summary.domestic)),
             ),
-            unclassified_note=(
-                f"Nicht klassifizierte Steuer: {fmt(summary.unclassified)}" if summary.unclassified else None
+            unclassified_note=format_unclassified_withholding_tax_warning(
+                result.unclassified_withholding_tax_warning, round_amount
             ),
         )
 

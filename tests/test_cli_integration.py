@@ -359,7 +359,7 @@ max_creditable_rate = 0.0
     assert "Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
 
 
-def test_separate_withholding_tax_transaction_is_reported() -> None:
+def test_separate_withholding_tax_transaction_is_reported(tmp_path: Path) -> None:
     """Separate tax bookings need their associated gross income before crediting."""
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Währung
 31-12-2025 15:57:09;Dividende;US ETF;US0000000001;85.00;USD
@@ -368,7 +368,7 @@ def test_separate_withholding_tax_transaction_is_reported() -> None:
 
     result = run_cli(
         csv_content,
-        ["--no-details"],
+        ["--no-details", "--output", str(tmp_path)],
         environment=OFFLINE,
         withholding_tax_rules="""[[security]]
 isin = "US0000000001"
@@ -380,7 +380,12 @@ max_creditable_rate = 0.15
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
-    assert "Nicht klassifiziert (fehlende ISIN-Regel oder Bruttobetrag): 14.29 EUR" in result.stdout
+    warning = "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14.29 EUR"
+    assert warning in result.stdout
+    markdown = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    pdf_content = (tmp_path / "tax_summary_elster.pdf").read_bytes()
+    assert f"> **Warnung:** {warning}" in markdown
+    assert f"<strong>Warnung:</strong> {warning}".encode() in pdf_content
 
 
 def test_invalid_date_format_is_reported_with_row_numbers() -> None:

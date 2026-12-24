@@ -4,6 +4,7 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
+from taxes.result import UnclassifiedWithholdingTaxWarning
 
 
 def format_amount(value: float, round_amount: bool) -> str:
@@ -11,6 +12,17 @@ def format_amount(value: float, round_amount: bool) -> str:
     if round_amount:
         return f"{round(value)} EUR"
     return f"{value:.2f} EUR"
+
+
+def format_unclassified_withholding_tax_warning(
+    warning: UnclassifiedWithholdingTaxWarning | None, round_amount: bool
+) -> str | None:
+    if warning is None:
+        return None
+    return (
+        "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): "
+        f"{format_amount(warning.amount, round_amount)}"
+    )
 
 
 def print_section(
