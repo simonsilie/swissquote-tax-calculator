@@ -22,7 +22,7 @@ Separate tax bookings are classified as well. German domestic deductions are spl
 
 A separate domestic tax booking is assigned to a dividend of the same ISIN on the same day if the match is unique. If the ISIN has only one dividend in the tax year, the booking dates may differ. Ambiguous dividends are reported without a form line. Foreign tax bookings without associated gross income remain unresolved.
 
-Dividend and interest figures are reported gross. The application adds recognized withholding tax from `Kosten` back to the net amount and converts both at the same rate. Deductions recorded as negative values in the CSV are shown as positive amounts.
+The application adds withholding tax from `Kosten` to dividend and interest net amounts when a rule classifies the amount as domestic or foreign tax. It converts the net amount and the recognized deduction at the same rate. For an unclassified charge, the report uses the net income amount and flags the charge for review. Deductions recorded as negative values in the CSV are shown as positive amounts.
 
 ## Stock sales
 

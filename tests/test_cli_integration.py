@@ -172,7 +172,7 @@ max_creditable_rate = 0.0
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report
     assert (
-        f"| Anlage KAP | {untaxed_line} | Inländische Kapitalerträge ohne inländischen Steuerabzug | 30.00 EUR |"
+        f"| Anlage KAP | {untaxed_line} | Inländische Kapitalerträge ohne inländischen Steuerabzug | 20.00 EUR |"
         in report
     )
     assert f"| Anlage KAP | {tax_line} | Kapitalertragsteuer | 25.00 EUR |" in report
@@ -380,7 +380,7 @@ max_creditable_rate = 0.15
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
     assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
-    warning = "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14.29 EUR"
+    warning = "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14.29 EUR"
     assert warning in result.stdout
     markdown = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     pdf_content = (tmp_path / "tax_summary_elster.pdf").read_bytes()
@@ -500,7 +500,7 @@ def test_cli_uses_only_verified_lines(year: int, income_prefix: str, tax_prefix:
     result = run_cli(csv_content, ["--no-details"])
 
     assert result.returncode == 0, result.stderr
-    assert f"Anlage KAP ({income_prefix}Ausländische Kapitalerträge): 100.00 EUR" in result.stdout
+    assert f"Anlage KAP ({income_prefix}Ausländische Kapitalerträge): 90.00 EUR" in result.stdout
     assert f"Anlage KAP ({tax_prefix}Anrechenbare ausländische Steuern)" in result.stdout
     if year == 2024:
         assert "Zeile " not in result.stdout
@@ -531,7 +531,7 @@ def test_csv_normalizes_both_amount_columns_after_100_plain_rows(tmp_path: Path)
     assert result.returncode == 0, result.stderr
     details = pl.read_csv(tmp_path / "details.csv", separator=";")
     assert details.select("Nettobetrag", "Kosten", "Bruttobetrag_EUR").row(-1) == pytest.approx(
-        (1234.56, -1000.25, 2234.81)
+        (1234.56, -1000.25, 1234.56)
     )
 
 

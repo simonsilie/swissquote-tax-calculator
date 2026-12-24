@@ -8,6 +8,10 @@ from taxes.fx_rates import FXRateFetcher
 from taxes.money import AMOUNT_DTYPE, sum_amounts
 
 FX_RATE = "_fx_rate"
+_BOOKING_COLUMNS = {
+    columns.NET_AMOUNT_EUR: columns.NET_AMOUNT,
+    columns.WITHHOLDING_TAX_EUR: columns.WITHHOLDING_TAX,
+}
 
 
 def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher) -> pl.DataFrame:
@@ -22,28 +26,32 @@ def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher) -> pl.DataFr
     return (
         dataframe.join(rates, on=["_fx_date", columns.CURRENCY], how="left")
         .with_columns(
-            (amount / pl.col(FX_RATE)).alias(eur_col) for eur_col, amount in _booking_amounts(dataframe).items()
+            (pl.col(amount_col) / pl.col(FX_RATE)).alias(eur_col)
+            for eur_col, amount_col in _BOOKING_COLUMNS.items()
+            if amount_col in dataframe.columns
         )
         .drop("_fx_date")
     )
 
 
-def _booking_amounts(dataframe: pl.DataFrame) -> dict[str, pl.Expr]:
+def add_gross_income(dataframe: pl.DataFrame) -> pl.DataFrame:
+    return dataframe.with_columns((_gross_booking_amount(dataframe) / pl.col(FX_RATE)).alias(columns.GROSS_AMOUNT_EUR))
+
+
+def _gross_booking_amount(dataframe: pl.DataFrame) -> pl.Expr:
     net = pl.col(columns.NET_AMOUNT)
     if columns.WITHHOLDING_TAX not in dataframe.columns:
-        return {columns.NET_AMOUNT_EUR: net, columns.GROSS_AMOUNT_EUR: net}
-    tax = pl.col(columns.WITHHOLDING_TAX)
-    return {
-        columns.NET_AMOUNT_EUR: net,
-        columns.GROSS_AMOUNT_EUR: net + tax.abs().fill_null(0),
-        columns.WITHHOLDING_TAX_EUR: tax,
-    }
+        return net
+    recognized = pl.col(columns.TAX_TREATMENT).is_in(["domestic", "foreign"])
+    return net + pl.when(recognized).then(pl.col(columns.WITHHOLDING_TAX).abs().fill_null(0)).otherwise(0)
 
 
 def sum_eur_amounts(dataframe: pl.DataFrame, eur_col: str) -> Fraction:
     if FX_RATE not in dataframe.columns:
         return Fraction(sum_amounts(dataframe[eur_col]))
 
-    amount = _booking_amounts(dataframe)[eur_col]
+    amount = (
+        _gross_booking_amount(dataframe) if eur_col == columns.GROSS_AMOUNT_EUR else pl.col(_BOOKING_COLUMNS[eur_col])
+    )
     by_rate = dataframe.group_by(FX_RATE).agg(amount.sum().alias(eur_col))
     return sum((Fraction(total) / Fraction(rate) for rate, total in by_rate.iter_rows()), Fraction())

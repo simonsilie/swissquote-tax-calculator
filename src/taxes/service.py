@@ -5,7 +5,7 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
-from taxes.currency_conversion import convert_to_eur, sum_eur_amounts
+from taxes.currency_conversion import add_gross_income, convert_to_eur, sum_eur_amounts
 from taxes.dividends import evaluate_dividends
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
 from taxes.money import AMOUNT_DTYPE, sum_amounts
@@ -144,6 +144,7 @@ def _summarize_stock_sales(
 
 def _summarize_interest(interest: pl.DataFrame, rules: SecurityTaxRules) -> InterestSummary:
     classified, tax_summary = classify_embedded_withholding_taxes(interest, rules)
+    classified = add_gross_income(classified)
     return InterestSummary(
         transactions=classified, total=sum_eur_amounts(classified, columns.GROSS_AMOUNT_EUR), tax_summary=tax_summary
     )

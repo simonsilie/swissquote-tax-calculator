@@ -80,7 +80,7 @@ def test_results_view_warns_about_unclassified_withholding_tax() -> None:
 
     assert withholding is not None
     assert withholding.unclassified_note == (
-        "Nicht klassifizierte Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14 EUR"
+        "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14 EUR"
     )
 
 

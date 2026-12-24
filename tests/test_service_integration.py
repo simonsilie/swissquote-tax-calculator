@@ -1,6 +1,6 @@
+from decimal import Decimal
 from pathlib import Path
 
-import polars as pl
 import pytest
 
 from taxes.service import TaxConfig, calculate_taxes
@@ -56,21 +56,27 @@ def test_local_rules_are_loaded_with_an_injected_rate_source(tmp_path: Path) -> 
     assert result.withholding_tax_summary.unclassified == pytest.approx(0.0)
 
 
-def test_unmapped_isin_tax_is_not_credited_without_a_rule(tmp_path: Path) -> None:
-    """Without any rules file, an unmapped ISIN's tax stays unclassified, not creditable."""
+@pytest.mark.parametrize("transaction_type", ["Dividende", "Zinsen auf Einlagen"])
+def test_unclassified_costs_do_not_increase_reported_income(tmp_path: Path, transaction_type: str) -> None:
     # Arrange
+    csv_file = tmp_path / "transactions.csv"
+    csv_file.write_text(
+        "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
+        f"31-12-2025 15:57:09;{transaction_type};US0000000001;85.00;-15.00;USD\n",
+        encoding="latin1",
+    )
     fetcher = FakeFXRateFetcher({"USD": 2.0, "CHF": 1.0})
-    config = TaxConfig(csv_file=write_csv(tmp_path), tax_year=2025, fx_fetcher=fetcher)
+    config = TaxConfig(csv_file=csv_file, tax_year=2025, fx_fetcher=fetcher)
 
     # Act
     result = calculate_taxes(config)
 
     # Assert
-    # Unmapped US ISIN without a rule: tax is not creditable towards line 41.
-    assert result.withholding_tax_summary.foreign_creditable == pytest.approx(0.0)
-    assert result.withholding_tax_summary.unclassified == pytest.approx(7.5)
-    assert result.dividends.transactions["Bruttobetrag_EUR"].to_list() == [pytest.approx(50.0)]
-    assert isinstance(result.df, pl.DataFrame)
+    income = result.dividends if transaction_type == "Dividende" else result.interest
+    assert result.foreign_capital_income == Decimal("42.50")
+    assert income.transactions["Bruttobetrag_EUR"].to_list() == [Decimal("42.50")]
+    assert result.withholding_tax_summary.foreign_creditable == 0
+    assert result.withholding_tax_summary.unclassified == Decimal("7.50")
 
 
 def test_calculate_taxes_accepts_a_currency_supported_by_the_injected_source(tmp_path: Path) -> None:
