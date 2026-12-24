@@ -440,6 +440,27 @@ def test_invalid_number_format_is_reported_with_row_numbers() -> None:
     assert "Zeile 4: 'abc'" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("column", "amounts"),
+    [("Nettobetrag", "{value};0;1"), ("Kosten", "10;{value};1"), ("Anzahl", "10;0;{value}")],
+)
+def test_non_finite_numbers_are_reported_with_row_numbers(column: str, amounts: str) -> None:
+    values = ["NaN", "+inf", "-Infinity", "1e999"]
+    invalid_rows = "".join(f"02-01-2025 09:00:00;Dividende;{amounts.format(value=value)};EUR\n" for value in values)
+    csv_content = (
+        "Datum;Transaktionen;Nettobetrag;Kosten;Anzahl;Währung\n"
+        "01-01-2025 09:00:00;Dividende;10;0;1;EUR\n" + invalid_rows
+    )
+
+    result = run_cli(csv_content, ["--round"], environment=OFFLINE)
+
+    assert result.returncode != 0
+    assert f"Ungültige Zahlenformate in Spalte '{column}'" in result.stderr
+    assert "4 betroffene Zeilen" in result.stderr
+    for line, value in enumerate(values, start=3):
+        assert f"Zeile {line}: {value!r}" in result.stderr
+
+
 def test_invalid_date_diagnostics_cover_six_rows() -> None:
     """More than five invalid dates still pair every line number with its value."""
     invalid_rows = "\n".join(f"not-a-date-{n};Dividende;10.00;EUR" for n in range(1, 7))

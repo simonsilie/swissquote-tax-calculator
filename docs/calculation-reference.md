@@ -47,7 +47,7 @@ For other years, the application reports amounts without form line numbers. Chec
 
 ## CSV validation
 
-Without `--tax-year`, all transactions must fall in the same year. With it, the application checks all dates and validates amounts, quantities, and currencies for the selected year and earlier years. Required fields must be present, every currency needs a rate, and sales require an ISIN, a quantity, and enough matched shares.
+Without `--tax-year`, all transactions must fall in the same year. With it, the application checks all dates and validates amounts, quantities, and currencies for the selected year and earlier years. Amounts and quantities must be finite. The application reports invalid values with their CSV line numbers. Required fields must be present, every currency needs a rate, and sales require an ISIN, a quantity, and enough matched shares.
 
 ## Exchange rates
 
