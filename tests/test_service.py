@@ -41,10 +41,9 @@ def transactions(**overrides: list[object]) -> pl.DataFrame:
 def test_evaluate_transactions_reports_the_selected_tax_year_in_eur() -> None:
     # Arrange
     rules = SecurityTaxRules(country_rules={"US": SecurityTaxRule("US", "foreign", 0.15)})
-    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
 
     # Act
-    result = evaluate_transactions(transactions(), rules, FakeFXRateFetcher({"USD": 2.0}), config)
+    result = evaluate_transactions(transactions(), rules, FakeFXRateFetcher({"USD": 2.0}), tax_year=2025)
 
     # Assert
     # 85.00 USD net + 15.00 USD tax = 100.00 USD gross at 2.0 USD/EUR = 50 EUR
@@ -73,10 +72,10 @@ def test_domestic_tax_reversal_matches_in_booking_currency(embedded: bool, reboo
         offline=False,
     )
     rules = SecurityTaxRules({"DE0007164600": SecurityTaxRule("DE", "domestic", 0.0)})
-    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2026)
 
-    result = evaluate_transactions(data, rules, fetcher, config)
+    result = evaluate_transactions(data, rules, fetcher)
 
+    assert result.tax_year == 2026
     assert result.dividends.tax_summary.domestic == 0.0
     assert result.standalone_tax_summary.domestic == pytest.approx(26.375 if rebooked else 0.0)
     assert result.withholding_tax_summary.domestic_capital_gains_tax == pytest.approx(25.0 if rebooked else 0.0)
@@ -94,11 +93,10 @@ def test_evaluate_transactions_rejects_sales_of_funds() -> None:
         Nettobetrag=[-100.0, 120.0, -100.0],
     )
     rules = SecurityTaxRules({"IE00B3RBWM25": SecurityTaxRule("IE", "foreign", 0.0, "fund")})
-    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
 
     # Act / Assert
     with pytest.raises(ValueError, match="IE00B3RBWM25"):
-        evaluate_transactions(sales, rules, FakeFXRateFetcher({"USD": 1.0}), config)
+        evaluate_transactions(sales, rules, FakeFXRateFetcher({"USD": 1.0}), tax_year=2025)
 
 
 @pytest.mark.parametrize("later_sale_is_fund", [False, True])
@@ -114,9 +112,8 @@ def test_fifo_uses_prior_year_purchases_and_skips_later_sales(later_sale_is_fund
     rules = SecurityTaxRules()
     if later_sale_is_fund:
         rules["IE00B3RBWM25"] = SecurityTaxRule("IE", "foreign", 0.0, "fund")
-    config = TaxConfig(csv_file=Path("transactions.csv"), tax_year=2025)
 
-    result = evaluate_transactions(sales, rules, FakeFXRateFetcher({}), config)
+    result = evaluate_transactions(sales, rules, FakeFXRateFetcher({}), tax_year=2025)
 
     assert result.stock_sales.gains == pytest.approx(20.0)
     assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
