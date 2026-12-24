@@ -1,8 +1,6 @@
 """Classify withholding taxes using explicit ISIN-based tax rules."""
 
-from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
 from pathlib import Path
 import tomllib
 
@@ -182,61 +180,6 @@ class WithholdingTaxSummary:
             domestic_capital_gains_tax=capital_gains_tax,
             domestic_solidarity_surcharge=surcharge,
         )
-
-
-def cancel_domestic_tax_reversals(
-    dividends: pl.DataFrame, standalone: pl.DataFrame
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    if standalone.is_empty() or columns.ISIN not in standalone.columns:
-        return dividends, standalone
-
-    booking_columns = columns.ISIN, columns.CURRENCY, columns.DATE
-    domestic = pl.col(columns.TAX_TREATMENT) == "domestic"
-    bookings = (
-        standalone.with_row_index("_row", offset=dividends.height)
-        .filter(domestic)
-        .select("_row", *booking_columns, columns.NET_AMOUNT)
-    )
-    if bookings.filter(pl.col(columns.NET_AMOUNT) > 0).is_empty():
-        return dividends, standalone
-
-    if columns.WITHHOLDING_TAX in dividends.columns:
-        embedded = (
-            dividends.with_row_index("_row")
-            .filter(domestic)
-            .select("_row", *booking_columns, (-pl.col(columns.WITHHOLDING_TAX).abs()).alias(columns.NET_AMOUNT))
-        )
-        bookings = pl.concat([bookings, embedded], how="vertical_relaxed")
-
-    charges: dict[tuple[str, str, float], list[tuple[date, int]]] = defaultdict(list)
-    reversed_rows: list[int] = []
-    # Pair equal amounts in their booking currency before using either EUR tax amount.
-    bookings = bookings.sort(columns.DATE, columns.NET_AMOUNT).with_columns(pl.col(columns.DATE).dt.date())
-    for row, isin, currency, day, amount in bookings.iter_rows():
-        key = (isin.upper(), currency, abs(amount))
-        candidates = charges[key]
-        if amount < 0:
-            candidates.append((day, row))
-        elif candidates and (candidates[-1][0] == day or candidates[0][0] == candidates[-1][0]):
-            charge_day = candidates[-1][0]
-            same_day_rows = [charge_row for booked_day, charge_row in candidates if booked_day == charge_day]
-            # Same-day standalone charges share the same FX rate and dividend candidates.
-            if len(same_day_rows) > 1 and min(same_day_rows) < dividends.height:
-                continue
-            _, charge_row = candidates.pop()
-            reversed_rows.extend((row, charge_row))
-
-    if not reversed_rows:
-        return dividends, standalone
-
-    net_tax = [
-        pl.when(pl.col("_row").is_in(reversed_rows)).then(0.0).otherwise(pl.col(column)).alias(column)
-        for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
-    ]
-    if any(row < dividends.height for row in reversed_rows):
-        dividends = dividends.with_row_index("_row").with_columns(net_tax).drop("_row")
-    standalone = standalone.with_row_index("_row", offset=dividends.height).with_columns(net_tax).drop("_row")
-    return dividends, standalone
 
 
 def _load_tax_rule(entry: dict[str, object], identifier: str) -> SecurityTaxRule:
