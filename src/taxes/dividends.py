@@ -8,12 +8,11 @@ import polars as pl
 from taxes import columns
 from taxes.currency_conversion import add_gross_income, sum_eur_amounts
 from taxes.result import DividendSummary, FundDistributionSummary
+from taxes.tax_rules import TEILFREISTELLUNG_RATES, SecurityTaxRules
 from taxes.withholding_tax import (
     DOMESTIC_SHARE_FORM,
     FOREIGN_SHARE_FORM,
     FUND_FORM,
-    TEILFREISTELLUNG_RATES,
-    SecurityTaxRules,
     WithholdingTaxSummary,
     classify_embedded_withholding_taxes,
     classify_standalone_withholding_taxes,
