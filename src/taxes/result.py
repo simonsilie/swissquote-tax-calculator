@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -11,6 +11,13 @@ from taxes.withholding_tax import WithholdingTaxSummary
 
 if TYPE_CHECKING:
     from taxes.service import TaxConfig
+
+
+@dataclass(frozen=True)
+class FundDistributionSummary:
+    gross: float
+    exemption_rate: float | None
+    taxable: float | None
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,7 @@ class DividendSummary:
     tax_summary: WithholdingTaxSummary
     total_domestic_shares_with_tax: float = 0.0
     total_domestic_shares_unresolved: float = 0.0
+    fund_distributions: dict[str | None, FundDistributionSummary] = field(default_factory=dict)
 
     @property
     def total_domestic_shares_without_tax(self) -> float:
