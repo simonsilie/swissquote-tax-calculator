@@ -7,7 +7,7 @@ from loguru import logger
 from taxes import columns
 from taxes.currency_conversion import FX_RATE, sum_eur_amounts
 from taxes.money import Amount
-from taxes.result import UnclassifiedWithholdingTaxWarning
+from taxes.result import Result, UnclassifiedWithholdingTaxWarning
 
 
 def format_amount(value: Amount, round_amount: bool) -> str:
@@ -51,12 +51,7 @@ def print_section(
     logger.info(f"Summe: {format_amount(total, round_amount)}")
 
 
-def export_details(
-    dividends: pl.DataFrame,
-    interest: pl.DataFrame,
-    stock_sales: pl.DataFrame,
-    path: Path,
-) -> None:
+def export_details(result: Result, path: Path) -> None:
     """Export all reported tax details to a CSV file."""
     output_dataframe = pl.concat(
         [
@@ -64,9 +59,10 @@ def export_details(
             if columns.QUANTITY in frame.columns
             else frame.with_columns(pl.lit(category).alias("Kategorie"))
             for frame, category in (
-                (dividends, "Dividende"),
-                (interest, "Zinsen"),
-                (stock_sales, "Aktienverkauf"),
+                (result.dividends.transactions, "Dividende"),
+                (result.interest.transactions, "Zinsen"),
+                (result.withholding_tax_transactions, "Quellensteuer"),
+                (result.stock_sales.transactions, "Aktienverkauf"),
             )
         ],
         how="diagonal",

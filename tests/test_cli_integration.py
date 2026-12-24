@@ -388,6 +388,24 @@ max_creditable_rate = 0.15
     assert f"<strong>Warnung:</strong> {warning}".encode() in pdf_content
 
 
+def test_details_csv_includes_embedded_and_separate_withholding_tax(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+31-12-2025 15:57:09;Dividende;US0000000001;90.00;-10.00;EUR
+31-12-2025 15:58:09;Withholding Tax;US0000000001;-12.00;;EUR
+"""
+
+    result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 22.00 EUR" in report
+    details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert details.select("Kategorie", "Nettobetrag", "Kosten", "Nicht_klassifizierte_Steuer_EUR").rows() == [
+        ("Dividende", 90.0, -10.0, 10.0),
+        ("Quellensteuer", -12.0, None, 12.0),
+    ]
+
+
 def test_invalid_date_format_is_reported_with_row_numbers() -> None:
     """Unparseable dates abort with the expected format and affected CSV line numbers."""
     csv_content = """Datum;Transaktionen;Nettobetrag;Währung
