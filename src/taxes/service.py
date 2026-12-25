@@ -49,17 +49,27 @@ def evaluate_transactions(
     """
     tax_year = detect_tax_year(transactions, tax_year)
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {tax_year} ===")
-    transactions = transactions.filter(pl.col(columns.DATE).dt.year() <= tax_year)
+    booking_year = pl.col(columns.DATE).dt.year()
+    in_tax_year = booking_year == tax_year
+    sales_in_tax_year = _of_types(transactions.filter(in_tax_year), SALE_TYPES)
+    _reject_fund_sales(sales_in_tax_year, rules)
+
+    relevant = in_tax_year
+    if columns.ISIN in transactions.columns and not sales_in_tax_year.is_empty():
+        isin = pl.col(columns.ISIN).str.strip_chars()
+        sold_isins = sales_in_tax_year[columns.ISIN].str.strip_chars().unique()
+        trades = pl.col(columns.TRANSACTION_TYPE).is_in(PURCHASE_TYPES + SALE_TYPES)
+        relevant |= (booking_year < tax_year) & trades & isin.is_in(sold_isins.implode())
+    transactions = transactions.filter(relevant)
     transactions = transactions.with_columns(
         pl.col(column).cast(AMOUNT_DTYPE)
         for column in (columns.NET_AMOUNT, columns.WITHHOLDING_TAX)
         if column in transactions.schema and transactions.schema[column] != AMOUNT_DTYPE
     )
     transactions = convert_to_eur(transactions, fetcher)
-    _reject_fund_sales(transactions, rules)
     stock_sales = _summarize_stock_sales(transactions, tax_year)
 
-    tax_year_transactions = transactions.filter(pl.col(columns.DATE).dt.year() == tax_year)
+    tax_year_transactions = transactions.filter(in_tax_year)
     dividends, standalone_transactions, standalone_tax_summary = evaluate_dividends(
         _of_types(tax_year_transactions, DIVIDEND_TYPES),
         _of_types(tax_year_transactions, WITHHOLDING_TAX_TYPES),
@@ -92,16 +102,16 @@ def _of_types(transactions: pl.DataFrame, transaction_types: list[str]) -> pl.Da
     return transactions.filter(pl.col(columns.TRANSACTION_TYPE).is_in(transaction_types))
 
 
-def _reject_fund_sales(transactions: pl.DataFrame, rules: SecurityTaxRules) -> None:
+def _reject_fund_sales(sales: pl.DataFrame, rules: SecurityTaxRules) -> None:
     """Abort on sales of securities flagged ``instrument = "fund"``.
 
     They need fund-specific treatment (Anlage KAP-INV, Teilfreistellung);
     reporting them as ordinary Aktiengewinne would be wrong.
     """
-    if columns.ISIN not in transactions.columns:
+    if columns.ISIN not in sales.columns:
         return
     fund_sale_isins = (
-        rules.get_rules_for_isins(_of_types(transactions, SALE_TYPES)[columns.ISIN])
+        rules.get_rules_for_isins(sales[columns.ISIN])
         .filter(pl.col("instrument") == "fund")
         .get_column("isin")
         .unique()

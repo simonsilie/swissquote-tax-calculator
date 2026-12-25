@@ -5,6 +5,7 @@ import polars as pl
 import pytest
 
 from taxes.fx_rates import DailyFXRateFetcher
+from taxes.reporting import format_amount
 from taxes.service import TaxConfig, evaluate_transactions
 from taxes.withholding_tax import SecurityTaxRule, SecurityTaxRules
 from tests.fakes import FakeFXRateFetcher, FakeJsonAPI, MemoryFXRateCache
@@ -102,15 +103,54 @@ def test_evaluate_transactions_rejects_sales_of_funds() -> None:
         evaluate_transactions(sales, rules, FakeFXRateFetcher({"USD": 1.0}), tax_year=2025)
 
 
+@pytest.mark.parametrize("prior_booking", ["fund_sale", "jpy_interest"])
+def test_only_relevant_prior_bookings_are_evaluated(prior_booking: str) -> None:
+    data = transactions(
+        Datum=[datetime(2025, 3, 1), datetime(2024, 5, 1), datetime(2024, 6, 1)],
+        Transaktionen=["Dividende", "Kauf", "Verkauf" if prior_booking == "fund_sale" else "Zinsen auf Einlagen"],
+        ISIN=["DE0007164600", "IE00B3RBWM25", "IE00B3RBWM25" if prior_booking == "fund_sale" else None],
+        Nettobetrag=[100.0, -100.0, 120.0],
+        Kosten=[0.0] * 3,
+        Währung=["EUR", "EUR", "EUR" if prior_booking == "fund_sale" else "JPY"],
+    )
+    rules = SecurityTaxRules({"IE00B3RBWM25": SecurityTaxRule("IE", "foreign", 0.0, "fund")})
+    fetcher = DailyFXRateFetcher(cache=MemoryFXRateCache(), fetch_json=FakeJsonAPI(), offline=True)
+
+    result = evaluate_transactions(data, rules, fetcher, tax_year=2025)
+
+    assert result.dividends.total_domestic_shares == 100
+    assert result.interest.total == 0
+    assert result.stock_sales.transactions.is_empty()
+
+
+def test_evaluate_transactions_converts_with_the_delivered_daily_rate() -> None:
+    data = transactions(Transaktionen=["Zinsen auf Einlagen"] * 3, Währung=["GBP"] * 3).head(1)
+    data = data.with_columns(pl.lit(10000).alias("Nettobetrag"), pl.lit(0).alias("Kosten"))
+    cache = MemoryFXRateCache()
+    fetcher = DailyFXRateFetcher(cache=cache, fetch_json=FakeJsonAPI({"rates": {"GBP": 0.83609}}), offline=False)
+
+    result = evaluate_transactions(data, SecurityTaxRules(), fetcher)
+
+    assert format_amount(result.interest.total, round_amount=False) == "11960.43 EUR"
+    assert cache.rates["2025-03-01"]["GBP"] == 0.83609
+
+
 @pytest.mark.parametrize("later_sale_is_fund", [False, True])
-def test_fifo_uses_prior_year_purchases_and_skips_later_sales(later_sale_is_fund: bool) -> None:
+def test_fifo_uses_prior_year_trades_and_skips_later_sales(later_sale_is_fund: bool) -> None:
     sales = transactions(
-        Datum=[datetime(2024, 12, 1), datetime(2025, 1, 1), datetime(2026, 1, 1)],
-        Transaktionen=["Kauf", "Verkauf", "Verkauf"],
-        ISIN=["US0000000001", "US0000000001", "IE00B3RBWM25"],
-        Nettobetrag=[-100.0, 120.0, 110.0],
-        Kosten=[0.0, 0.0, 0.0],
-        Währung=["EUR", "EUR", "USD"],
+        Datum=[
+            datetime(2024, 5, 1),
+            datetime(2024, 6, 1),
+            datetime(2024, 12, 1),
+            datetime(2025, 1, 1),
+            datetime(2026, 1, 1),
+        ],
+        Transaktionen=["Kauf", "Verkauf", "Kauf", "Verkauf", "Verkauf"],
+        ISIN=["US0000000001", "US0000000001", "US0000000001", "US0000000001", "IE00B3RBWM25"],
+        Anzahl=[1.0] * 5,
+        Nettobetrag=[-80.0, 90.0, -100.0, 120.0, 110.0],
+        Kosten=[0.0] * 5,
+        Währung=["EUR", "EUR", "EUR", "EUR", "USD"],
     )
     rules = SecurityTaxRules()
     if later_sale_is_fund:
@@ -120,7 +160,7 @@ def test_fifo_uses_prior_year_purchases_and_skips_later_sales(later_sale_is_fund
 
     assert result.stock_sales.gains == pytest.approx(20.0)
     assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
-    assert result.df["Datum"].dt.year().to_list() == [2024, 2025]
+    assert result.df["Datum"].dt.year().to_list() == [2024, 2024, 2024, 2025]
 
 
 def test_cancelled_foreign_dividend_nets_income_and_tax() -> None:
