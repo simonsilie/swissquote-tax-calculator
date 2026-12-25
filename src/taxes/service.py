@@ -10,7 +10,7 @@ from taxes.dividends import evaluate_dividends
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
 from taxes.money import AMOUNT_DTYPE, sum_amounts
 from taxes.result import InterestSummary, Result, StockSalesSummary
-from taxes.stock_sales import calculate_realized_stock_results
+from taxes.stock_sales import match_stock_sales, value_stock_sales
 from taxes.transactions import PURCHASE_TYPES, SALE_TYPES, detect_tax_year, load_csv
 from taxes.tax_rules import SecurityTaxRules, load_security_tax_rules
 from taxes.withholding_tax import classify_embedded_withholding_taxes, has_embedded_domestic_tax
@@ -66,8 +66,19 @@ def evaluate_transactions(
         for column in (columns.NET_AMOUNT, columns.WITHHOLDING_TAX)
         if column in transactions.schema and transactions.schema[column] != AMOUNT_DTYPE
     )
-    transactions = convert_to_eur(transactions, fetcher)
-    stock_sales = _summarize_stock_sales(transactions, tax_year)
+    try:
+        matched_sales = match_stock_sales(transactions, PURCHASE_TYPES, SALE_TYPES)
+    except ValueError as error:
+        raise ValueError(f"Fehler: {error}") from error
+    acquisition_rows = {
+        allocation.purchase_row
+        for sale in matched_sales
+        if sale.date.year == tax_year
+        for allocation in sale.allocations
+    }
+    required_rates = in_tax_year | pl.int_range(pl.len()).is_in(list(acquisition_rows))
+    transactions = convert_to_eur(transactions, fetcher, required=required_rates)
+    stock_sales = _summarize_stock_sales(value_stock_sales(transactions, matched_sales, tax_year))
 
     tax_year_transactions = transactions.filter(in_tax_year)
     dividends, standalone_transactions, standalone_tax_summary = evaluate_dividends(
@@ -127,16 +138,7 @@ def _reject_fund_sales(sales: pl.DataFrame, rules: SecurityTaxRules) -> None:
         )
 
 
-def _summarize_stock_sales(
-    transactions: pl.DataFrame,
-    tax_year: int,
-) -> StockSalesSummary:
-    """Match sales against purchases through the tax year, then keep the sales of the tax year."""
-    try:
-        sales = calculate_realized_stock_results(transactions, PURCHASE_TYPES, SALE_TYPES)
-    except ValueError as error:
-        raise ValueError(f"Fehler: {error}") from error
-    sales = sales.filter(pl.col(columns.DATE).dt.year() == tax_year)
+def _summarize_stock_sales(sales: pl.DataFrame) -> StockSalesSummary:
     gain_loss = sales[columns.GAIN_LOSS_EUR]
     return StockSalesSummary(
         transactions=sales,

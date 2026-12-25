@@ -150,11 +150,14 @@ def _summarize_dividends(
         cash_flow = pl.col("_tax_cash_flow")
         charged = balances.filter(pl.col(columns.DATE).is_not_null() & (cash_flow < 0))
         has_charge = payment.is_in(charged.select(pl.struct(columns.ISIN, columns.DATE)).to_series().implode())
-        # A net credit on its own can reverse a charge assigned to another dividend of the same ISIN.
-        unassigned = balances.filter((pl.col(columns.DATE).is_null() & (cash_flow != 0)) | (cash_flow > 0))
-        ambiguous = isin.is_in(unassigned[columns.ISIN].implode()) | (has_charge & (pl.len().over(isin, date) > 1))
-        unresolved = ambiguous
-        has_domestic_tax |= has_charge & ~ambiguous
+        credits = balances.filter(cash_flow > 0)
+        unassigned_charges = balances.filter(pl.col(columns.DATE).is_null() & (cash_flow < 0))
+        ambiguous_charge = isin.is_in(unassigned_charges[columns.ISIN].implode()) | (
+            has_charge & (pl.len().over(isin, date) > 1)
+        )
+        # Only a credit can reverse a dividend's embedded withholding.
+        unresolved = isin.is_in(credits[columns.ISIN].implode()) | (ambiguous_charge & ~has_domestic_tax)
+        has_domestic_tax |= has_charge & ~unresolved
 
     fund_type = pl.col(columns.FUND_TYPE)
     unresolved |= has_domestic_tax & (form == FUND_FORM) & fund_type.is_null()

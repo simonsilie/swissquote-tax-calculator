@@ -1,4 +1,6 @@
 from collections import deque
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 import polars as pl
@@ -12,6 +14,22 @@ QUANTITY_PRECISION = Decimal("0.00000001")
 # Precision for EUR amounts (cents)
 AMOUNT_PRECISION = Decimal("0.01")
 QUANTITY_ZERO = Decimal("0")
+
+
+@dataclass(frozen=True)
+class LotAllocation:
+    purchase_row: int
+    quantity: Decimal
+    available_quantity: Decimal
+
+
+@dataclass(frozen=True)
+class StockSale:
+    row: int
+    date: date
+    isin: str
+    quantity: Decimal
+    allocations: list[LotAllocation]
 
 
 def _to_decimal(value: Decimal | float | int | str | None, precision: Decimal = QUANTITY_PRECISION) -> Decimal:
@@ -43,17 +61,15 @@ def calculate_realized_stock_results(
         ValueError: If required columns are missing, data is incomplete, or
             the FIFO lot inventory is insufficient for a sale.
     """
-    result_schema = {
-        columns.DATE: dataframe.schema.get(columns.DATE, pl.Datetime),
-        columns.ISIN: pl.String,
-        columns.QUANTITY: pl.Float64,
-        columns.SALE_PROCEEDS_EUR: AMOUNT_DTYPE,
-        columns.ACQUISITION_COST_EUR: AMOUNT_DTYPE,
-        columns.GAIN_LOSS_EUR: AMOUNT_DTYPE,
-    }
-    security_transactions = dataframe.filter(pl.col(columns.TRANSACTION_TYPE).is_in(purchase_types + sale_types))
+    return value_stock_sales(dataframe, match_stock_sales(dataframe, purchase_types, sale_types))
+
+
+def match_stock_sales(dataframe: pl.DataFrame, purchase_types: list[str], sale_types: list[str]) -> list[StockSale]:
+    security_transactions = dataframe.with_row_index("_fifo_row").filter(
+        pl.col(columns.TRANSACTION_TYPE).is_in(purchase_types + sale_types)
+    )
     if security_transactions.is_empty():
-        return pl.DataFrame(schema=result_schema)
+        return []
 
     required_cols = [columns.ISIN, columns.QUANTITY]
     missing = [column for column in required_cols if column not in dataframe.columns]
@@ -65,41 +81,36 @@ def calculate_realized_stock_results(
     ].is_null().any():
         raise ValueError("Aktienkäufe und -verkäufe benötigen ISIN und Anzahl")
 
-    transactions = security_transactions.sort(columns.DATE).to_dicts()
-    lots_by_isin: dict[str, deque[tuple[bool, dict[str, Decimal]]]] = {}
-    results: list[dict[str, object]] = []
+    transactions = security_transactions.sort(columns.DATE, "_fifo_row").select(
+        "_fifo_row", columns.DATE, columns.ISIN, columns.QUANTITY, columns.TRANSACTION_TYPE
+    )
+    lots_by_isin: dict[str, deque[tuple[int, bool, Decimal]]] = {}
+    sales: list[StockSale] = []
 
-    for transaction in transactions:
-        isin = str(transaction[columns.ISIN]).strip()
-        quantity = _to_decimal(transaction[columns.QUANTITY])
-        transaction_type = str(transaction[columns.TRANSACTION_TYPE])
+    for row, day, isin, raw_quantity, transaction_type in transactions.iter_rows():
+        isin = isin.strip()
+        quantity = _to_decimal(raw_quantity)
         if quantity <= QUANTITY_ZERO:
             raise ValueError(f"Ungültige Anzahl für {isin}: {quantity}")
 
         if transaction_type in purchase_types:
-            cost_eur = _to_decimal(transaction[columns.NET_AMOUNT_EUR], AMOUNT_PRECISION).copy_negate()
-            legacy = transaction[columns.DATE].year < 2009
-            lots_by_isin.setdefault(isin, deque()).append((legacy, {"quantity": quantity, "cost_eur": cost_eur}))
+            lots_by_isin.setdefault(isin, deque()).append((row, day.year < 2009, quantity))
             continue
 
         remaining_quantity = quantity
-        acquisition_cost_eur = Decimal("0")
+        allocations: list[LotAllocation] = []
         lots = lots_by_isin.get(isin, deque())
         while remaining_quantity > QUANTITY_ZERO and lots:
-            legacy, lot = lots[0]
+            purchase_row, legacy, available_quantity = lots[0]
             if legacy:
                 raise ValueError(f"Aktienverkauf von {isin} betrifft einen Altbestand mit Anschaffung vor 2009.")
-            matched_quantity = min(remaining_quantity, lot["quantity"])
-            # cost_eur is total cost for the lot. Allocate rounded cents once and
-            # subtract exactly that allocation so the lot's total cost is conserved
-            # and a later sale cannot reuse it.
-            matched_cost = _round_decimal(lot["cost_eur"] * matched_quantity / lot["quantity"], AMOUNT_PRECISION)
-            acquisition_cost_eur += matched_cost
-            lot["cost_eur"] = lot["cost_eur"] - matched_cost
-            lot["quantity"] = _round_decimal(lot["quantity"] - matched_quantity)
-            remaining_quantity = _round_decimal(remaining_quantity - matched_quantity)
-            if lot["quantity"] <= QUANTITY_ZERO:
+            matched_quantity = min(remaining_quantity, available_quantity)
+            allocations.append(LotAllocation(purchase_row, matched_quantity, available_quantity))
+            remaining_quantity -= matched_quantity
+            if matched_quantity == available_quantity:
                 lots.popleft()
+            else:
+                lots[0] = (purchase_row, legacy, available_quantity - matched_quantity)
 
         if remaining_quantity > QUANTITY_ZERO:
             raise ValueError(
@@ -107,13 +118,49 @@ def calculate_realized_stock_results(
                 "Ergänzen Sie Käufe aus Vorjahren in der CSV."
             )
 
-        proceeds_eur = _to_decimal(transaction[columns.NET_AMOUNT_EUR], AMOUNT_PRECISION)
-        acquisition_cost_eur = _round_decimal(acquisition_cost_eur, AMOUNT_PRECISION)
+        sales.append(StockSale(row, day, isin, quantity, allocations))
+    return sales
+
+
+def value_stock_sales(dataframe: pl.DataFrame, sales: list[StockSale], tax_year: int | None = None) -> pl.DataFrame:
+    result_schema = {
+        columns.DATE: dataframe.schema.get(columns.DATE, pl.Datetime),
+        columns.ISIN: pl.String,
+        columns.QUANTITY: pl.Float64,
+        columns.SALE_PROCEEDS_EUR: AMOUNT_DTYPE,
+        columns.ACQUISITION_COST_EUR: AMOUNT_DTYPE,
+        columns.GAIN_LOSS_EUR: AMOUNT_DTYPE,
+    }
+    if not sales:
+        return pl.DataFrame(schema=result_schema)
+
+    net_amounts = dataframe[columns.NET_AMOUNT_EUR]
+    remaining_costs: dict[int, Decimal] = {}
+    results: list[dict[str, object]] = []
+    for sale in sales:
+        report_sale = tax_year is None or sale.date.year == tax_year
+        acquisition_cost_eur = Decimal("0")
+        for allocation in sale.allocations:
+            row = allocation.purchase_row
+            if row not in remaining_costs:
+                amount = net_amounts[row]
+                if amount is None and not report_sale:
+                    continue
+                remaining_costs[row] = _to_decimal(amount, AMOUNT_PRECISION).copy_negate()
+            cost = remaining_costs[row]
+            # Subtract the rounded allocation to preserve the lot's total cost across years.
+            matched_cost = _round_decimal(cost * allocation.quantity / allocation.available_quantity, AMOUNT_PRECISION)
+            remaining_costs[row] -= matched_cost
+            acquisition_cost_eur += matched_cost
+        if not report_sale:
+            continue
+
+        proceeds_eur = _to_decimal(net_amounts[sale.row], AMOUNT_PRECISION)
         results.append(
             {
-                columns.DATE: transaction[columns.DATE],
-                columns.ISIN: isin,
-                columns.QUANTITY: float(quantity),
+                columns.DATE: sale.date,
+                columns.ISIN: sale.isin,
+                columns.QUANTITY: float(sale.quantity),
                 columns.SALE_PROCEEDS_EUR: proceeds_eur,
                 columns.ACQUISITION_COST_EUR: acquisition_cost_eur,
                 columns.GAIN_LOSS_EUR: _round_decimal(proceeds_eur - acquisition_cost_eur, AMOUNT_PRECISION),

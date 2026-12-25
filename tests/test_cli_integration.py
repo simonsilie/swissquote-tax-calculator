@@ -253,11 +253,14 @@ def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path
     assert "| Anlage KAP | 39 | Kapitalertragsteuer | 25.00 EUR |" in report
 
 
-def test_ambiguous_refund_of_embedded_withholding_is_reported_as_unresolved(tmp_path: Path) -> None:
-    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+@pytest.mark.parametrize("tax_booking", [25, -10])
+def test_standalone_tax_booking_can_only_undo_embedded_withholding_if_it_is_a_refund(
+    tmp_path: Path, tax_booking: int
+) -> None:
+    csv_content = f"""Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
 01-06-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
 01-07-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
-02-07-2025 08:00:00;Steuerrückbehalt;DE0007164600;25.00;0;EUR
+02-07-2025 08:00:00;Steuerrückbehalt;DE0007164600;{tax_booking};0;EUR
 """
 
     result = run_cli(
@@ -273,8 +276,12 @@ max_creditable_rate = 0.0
 
     assert result.returncode == 0, result.stderr
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
-    assert "| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 200.00 EUR |" in report
-    assert "| Anlage KAP | 7 |" not in report
+    assert ("| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 200.00 EUR |" in report) == (
+        tax_booking > 0
+    )
+    assert ("| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 200.00 EUR |" in report) == (
+        tax_booking < 0
+    )
 
 
 def test_fund_without_type_is_reported_as_unresolved(tmp_path: Path) -> None:
