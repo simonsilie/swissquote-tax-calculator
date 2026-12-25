@@ -27,7 +27,7 @@ FALLBACK_FX_RATES: dict[int, dict[str, float]] = {
 
 DEFAULT_CURRENCIES: tuple[str, ...] = ("USD", "CHF", "EUR")
 CACHE_DIR = Path.home() / ".cache" / "swissquote-tax"
-CACHE_FILE = CACHE_DIR / "fx_rates.json"
+CACHE_FILE = CACHE_DIR / "fx_rates_v2.json"
 
 
 class FXRateFetcher(Protocol):
@@ -204,9 +204,7 @@ class DailyFXRateFetcher:
         for curr in currencies:
             if curr == "EUR" or curr not in day_rates:
                 continue
-            rate = _validate_rate(day_rates[curr], f"{date_str}, {curr}")
-            # Preserve the cache's four-decimal precision without rounding small rates to zero.
-            result[curr] = round(rate, 4) or rate
+            result[curr] = _validate_rate(day_rates[curr], f"{date_str}, {curr}")
         return result
 
     def get_fallback_rates(self, year: int) -> dict[str, float]:

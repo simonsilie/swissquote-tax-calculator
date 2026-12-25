@@ -153,7 +153,7 @@ def _summarize_dividends(
         # A net credit on its own can reverse a charge assigned to another dividend of the same ISIN.
         unassigned = balances.filter((pl.col(columns.DATE).is_null() & (cash_flow != 0)) | (cash_flow > 0))
         ambiguous = isin.is_in(unassigned[columns.ISIN].implode()) | (has_charge & (pl.len().over(isin, date) > 1))
-        unresolved = ambiguous & ~has_domestic_tax
+        unresolved = ambiguous
         has_domestic_tax |= has_charge & ~ambiguous
 
     fund_type = pl.col(columns.FUND_TYPE)

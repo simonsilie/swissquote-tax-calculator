@@ -253,6 +253,30 @@ def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path
     assert "| Anlage KAP | 39 | Kapitalertragsteuer | 25.00 EUR |" in report
 
 
+def test_ambiguous_refund_of_embedded_withholding_is_reported_as_unresolved(tmp_path: Path) -> None:
+    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+01-06-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
+01-07-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
+02-07-2025 08:00:00;Steuerrückbehalt;DE0007164600;25.00;0;EUR
+"""
+
+    result = run_cli(
+        csv_content,
+        ["--output", str(tmp_path), "--no-details"],
+        withholding_tax_rules="""[[security]]
+isin = "DE0007164600"
+source_country = "DE"
+tax_treatment = "domestic"
+max_creditable_rate = 0.0
+""",
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
+    assert "| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 200.00 EUR |" in report
+    assert "| Anlage KAP | 7 |" not in report
+
+
 def test_fund_without_type_is_reported_as_unresolved(tmp_path: Path) -> None:
     csv_content = """Datum;Transaktionen;Name;ISIN;Nettobetrag;Kosten;Währung
 31-12-2025 15:57:09;Dividende;World ETF;IE00B3RBWM25;100.00;0.00;EUR

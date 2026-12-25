@@ -43,6 +43,6 @@ Für eigene ISIN-Regeln die [TOML-Vorlage](withholding-tax-rules.template.toml) 
 
 ## Wechselkurse
 
-Das Tool lädt Tageskurse über frankfurter.dev und speichert sie lokal in `~/.cache/swissquote-tax/fx_rates.json`. Mit `SWISSQUOTE_TAX_OFFLINE=true` verwendet es stattdessen [hinterlegte Näherungswerte](docs/calculation-reference.md#exchange-rates).
+Das Tool lädt Tageskurse über frankfurter.dev und speichert sie ungerundet in `~/.cache/swissquote-tax/fx_rates_v2.json`. Der neue Dateiname sorgt dafür, dass früher gerundete Kurse neu geladen werden. Mit `SWISSQUOTE_TAX_OFFLINE=true` verwendet es stattdessen [hinterlegte Näherungswerte](docs/calculation-reference.md#exchange-rates).
 
 Die [Berechnungsreferenz](docs/calculation-reference.md) beschreibt ISIN-Regeln, ELSTER-Zuordnung und CSV-Prüfungen.

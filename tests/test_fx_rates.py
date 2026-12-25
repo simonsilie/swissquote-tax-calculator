@@ -34,7 +34,7 @@ def test_daily_rates_are_persisted_and_reused() -> None:
     reloaded_rates = cached.get_rates_for_date(date(2024, 6, 15))
 
     # Assert
-    assert rates == {"USD": 1.09, "CHF": 0.94, "EUR": 1.0}
+    assert rates == {"USD": 1.09004, "CHF": 0.94, "EUR": 1.0}
     assert reloaded_rates == rates
     assert cache.rates == {"2024-06-15": rates}
 
