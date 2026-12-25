@@ -155,8 +155,29 @@ def _summarize_dividends(
         ambiguous_charge = isin.is_in(unassigned_charges[columns.ISIN].implode()) | (
             has_charge & (pl.len().over(isin, date) > 1)
         )
-        # Only a credit can reverse a dividend's embedded withholding.
-        unresolved = isin.is_in(credits[columns.ISIN].implode()) | (ambiguous_charge & ~has_domestic_tax)
+        possible_reversal = pl.lit(False)
+        if columns.WITHHOLDING_TAX in tagged.columns:
+            tax = pl.col(columns.WITHHOLDING_TAX)
+            refund = pl.col(columns.NET_AMOUNT)
+            security = [columns.ISIN, columns.CURRENCY]
+            refunds = standalone_taxes.filter(capital_gains_tax < 0).select(
+                isin, columns.CURRENCY, date.alias("_refund_date"), refund
+            )
+            # Even assigning every eligible refund to one dividend may leave part of its withholding intact.
+            candidates = (
+                tagged.with_row_index("_row")
+                .filter(has_domestic_tax & (tax < 0))
+                .select("_row", isin, columns.CURRENCY, date, tax)
+                .join(refunds, on=security)
+                .filter(pl.col("_refund_date") >= pl.col(columns.DATE))
+                .group_by("_row")
+                .agg(refund.sum(), tax.first())
+                .filter(refund >= -tax)["_row"]
+            )
+            possible_reversal = pl.int_range(pl.len(), dtype=pl.get_index_type()).is_in(candidates.implode())
+        unresolved = possible_reversal | (
+            (isin.is_in(credits[columns.ISIN].implode()) | ambiguous_charge) & ~has_domestic_tax
+        )
         has_domestic_tax |= has_charge & ~unresolved
 
     fund_type = pl.col(columns.FUND_TYPE)
