@@ -150,17 +150,36 @@ def test_fifo_uses_prior_year_trades_and_skips_later_sales(later_sale_is_fund: b
         Anzahl=[1.0] * 5,
         Nettobetrag=[-80.0, 90.0, -100.0, 120.0, 110.0],
         Kosten=[0.0] * 5,
-        Währung=["EUR", "EUR", "EUR", "EUR", "USD"],
+        Währung=["JPY", "JPY", "EUR", "EUR", "USD"],
     )
     rules = SecurityTaxRules()
     if later_sale_is_fund:
         rules["IE00B3RBWM25"] = SecurityTaxRule("IE", "foreign", 0.0, "fund")
 
-    result = evaluate_transactions(sales, rules, FakeFXRateFetcher({}), tax_year=2025)
+    fetcher = DailyFXRateFetcher(cache=MemoryFXRateCache(), fetch_json=FakeJsonAPI(), offline=True)
+
+    result = evaluate_transactions(sales, rules, fetcher, tax_year=2025)
 
     assert result.stock_sales.gains == pytest.approx(20.0)
     assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
     assert result.df["Datum"].dt.year().to_list() == [2024, 2024, 2024, 2025]
+
+
+def test_fifo_preserves_prior_partial_lot_cost_allocation() -> None:
+    trades = transactions(
+        Datum=[datetime(2024, 5, 1), datetime(2024, 6, 1), datetime(2025, 1, 1)],
+        Transaktionen=["Kauf", "Verkauf", "Verkauf"],
+        ISIN=["US0000000001"] * 3,
+        Anzahl=[2.0, 1.0, 1.0],
+        Nettobetrag=[-200.02, 12000.0, 120.0],
+        Kosten=[0.0] * 3,
+        Währung=["USD", "JPY", "EUR"],
+    )
+
+    result = evaluate_transactions(trades, SecurityTaxRules(), FakeFXRateFetcher({"USD": 2.0}), tax_year=2025)
+
+    assert result.stock_sales.transactions["Anschaffungskosten_EUR"].item() == 50
+    assert result.stock_sales.gains == 70
 
 
 def test_cancelled_foreign_dividend_nets_income_and_tax() -> None:
