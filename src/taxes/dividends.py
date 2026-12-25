@@ -150,11 +150,35 @@ def _summarize_dividends(
         cash_flow = pl.col("_tax_cash_flow")
         charged = balances.filter(pl.col(columns.DATE).is_not_null() & (cash_flow < 0))
         has_charge = payment.is_in(charged.select(pl.struct(columns.ISIN, columns.DATE)).to_series().implode())
-        # A net credit on its own can reverse a charge assigned to another dividend of the same ISIN.
-        unassigned = balances.filter((pl.col(columns.DATE).is_null() & (cash_flow != 0)) | (cash_flow > 0))
-        ambiguous = isin.is_in(unassigned[columns.ISIN].implode()) | (has_charge & (pl.len().over(isin, date) > 1))
-        unresolved = ambiguous & ~has_domestic_tax
-        has_domestic_tax |= has_charge & ~ambiguous
+        credits = balances.filter(cash_flow > 0)
+        unassigned_charges = balances.filter(pl.col(columns.DATE).is_null() & (cash_flow < 0))
+        ambiguous_charge = isin.is_in(unassigned_charges[columns.ISIN].implode()) | (
+            has_charge & (pl.len().over(isin, date) > 1)
+        )
+        possible_reversal = pl.lit(False)
+        if columns.WITHHOLDING_TAX in tagged.columns:
+            tax = pl.col(columns.WITHHOLDING_TAX)
+            refund = pl.col(columns.NET_AMOUNT)
+            security = [columns.ISIN, columns.CURRENCY]
+            refunds = standalone_taxes.filter(capital_gains_tax < 0).select(
+                isin, columns.CURRENCY, date.alias("_refund_date"), refund
+            )
+            # Even assigning every eligible refund to one dividend may leave part of its withholding intact.
+            candidates = (
+                tagged.with_row_index("_row")
+                .filter(has_domestic_tax & (tax < 0))
+                .select("_row", isin, columns.CURRENCY, date, tax)
+                .join(refunds, on=security)
+                .filter(pl.col("_refund_date") >= pl.col(columns.DATE))
+                .group_by("_row")
+                .agg(refund.sum(), tax.first())
+                .filter(refund >= -tax)["_row"]
+            )
+            possible_reversal = pl.int_range(pl.len(), dtype=pl.get_index_type()).is_in(candidates.implode())
+        unresolved = possible_reversal | (
+            (isin.is_in(credits[columns.ISIN].implode()) | ambiguous_charge) & ~has_domestic_tax
+        )
+        has_domestic_tax |= has_charge & ~unresolved
 
     fund_type = pl.col(columns.FUND_TYPE)
     unresolved |= has_domestic_tax & (form == FUND_FORM) & fund_type.is_null()
