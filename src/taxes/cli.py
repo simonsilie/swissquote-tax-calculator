@@ -7,8 +7,9 @@ from pathlib import Path
 from loguru import logger
 
 from taxes import columns
+from taxes.elster_export import export_elster_mapping
 from taxes.elster_forms import KAP_LINES, line_label
-from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, export_summary
+from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS
 from taxes.reporting import (
     export_details,
     format_amount,
@@ -168,7 +169,7 @@ def main(*, pdf_renderer: Callable[[str, Path], None] | None = None) -> None:
     if not args.no_details:
         _print_cli_details(result, round_amount=args.round)
 
-    export_summary(result, args.output or Path(), round_amount=args.round, pdf_renderer=pdf_renderer)
+    export_elster_mapping(args.output or Path(), result, round_amount=args.round, pdf_renderer=pdf_renderer)
     if args.output:
         details_path = args.output / "details.csv"
         export_details(result, details_path)

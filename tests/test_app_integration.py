@@ -8,6 +8,7 @@ from streamlit.testing.v1 import AppTest
 
 from taxes import app, elster_export, fx_rates
 from taxes.result import Result
+from taxes.service import TaxConfig
 from tests.fakes import write_fake_pdf
 
 
@@ -55,17 +56,18 @@ def test_app_hides_results_and_downloads_when_calculation_inputs_change(
 def test_app_removes_temporary_csv_and_clears_results_after_failure(
     calculator_app: AppTest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calculate = app.calculate
+    calculate = app.calculate_taxes
     uploaded_paths: list[Path] = []
 
-    def calculate_then_fail(csv_path: Path, tax_year: int | None = None) -> Result:
+    def calculate_then_fail(config: TaxConfig) -> Result:
+        csv_path = config.csv_file
         assert csv_path.read_bytes() == CSV_CONTENT
         uploaded_paths.append(csv_path)
         if len(uploaded_paths) == 2:
             raise ValueError("Testfehler bei der Neuberechnung")
-        return calculate(csv_path, tax_year)
+        return calculate(config)
 
-    monkeypatch.setattr(app, "calculate", calculate_then_fail)
+    monkeypatch.setattr(app, "calculate_taxes", calculate_then_fail)
     calculator_app.button[0].click().run()
     assert calculator_app.success
     assert not uploaded_paths[0].parent.exists()
