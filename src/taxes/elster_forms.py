@@ -52,8 +52,9 @@ def kap_rows(result: Result) -> Iterator[tuple[int | None, str, Amount]]:
         dividends.total_domestic_shares_without_tax,
     )
     yield kap.foreign_income if kap else None, "Ausländische Kapitalerträge", result.foreign_capital_income
-    yield kap.stock_gains if kap else None, "Aktiengewinne", result.stock_sales.gains
-    yield kap.stock_losses if kap else None, "Aktienverluste", abs(result.stock_sales.losses)
+    if not result.stock_sales.transactions.is_empty():
+        yield kap.stock_gains if kap else None, "Aktiengewinne", result.stock_sales.gains
+        yield kap.stock_losses if kap else None, "Aktienverluste", abs(result.stock_sales.losses)
     if result.has_withholding_tax_data:
         tax = result.withholding_tax_summary
         yield kap.capital_gains_tax if kap else None, "Kapitalertragsteuer", tax.domestic_capital_gains_tax

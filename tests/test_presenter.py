@@ -15,8 +15,6 @@ def test_results_view_formats_form_totals_and_breakdown() -> None:
     assert view.kap == (
         Metric("Zeile 18 - Inländische Kapitalerträge ohne inländischen Steuerabzug", "0.00 EUR"),
         Metric("Zeile 19 - Ausländische Kapitalerträge", "50.00 EUR"),
-        Metric("Zeile 20 - Aktiengewinne", "0.00 EUR"),
-        Metric("Zeile 23 - Aktienverluste", "0.00 EUR"),
         Metric("Zeile 37 - Kapitalertragsteuer", "0.00 EUR"),
         Metric("Zeile 38 - Solidaritätszuschlag", "0.00 EUR"),
         Metric("Zeile 41 - Anrechenbare ausländische Quellensteuer", "7.50 EUR"),
@@ -33,7 +31,7 @@ def test_results_view_formats_form_totals_and_breakdown() -> None:
 def test_results_view_omits_the_withholding_section_without_tax_data() -> None:
     view = build_results_view(sample_result(with_tax=False))
 
-    assert len(view.kap) == 4
+    assert len(view.kap) == 2
     assert view.kap[0].value == "100.00 EUR"
     assert not any("Quellensteuer" in metric.label for metric in view.breakdown)
 

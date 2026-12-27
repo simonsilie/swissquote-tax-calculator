@@ -4,14 +4,20 @@ from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
+import polars as pl
 import pytest
 from taxes.elster_export import export_elster_mapping, summary_downloads
 from taxes.presenter import Metric, build_details_view, build_results_view
-from taxes.result import FundDistributionSummary
+from taxes.result import FundDistributionSummary, StockSalesSummary
 from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
 from tests.fakes import FakeFXRateFetcher, write_fake_pdf
 from tests.result_helpers import sample_result
+
+
+def _stock_sales(gains: int, losses: int) -> StockSalesSummary:
+    transactions = pl.DataFrame({"Gewinn_Verlust_EUR": [Decimal(value) for value in (gains, losses) if value]})
+    return StockSalesSummary(transactions, Decimal(gains), Decimal(losses))
 
 
 @pytest.mark.parametrize("error", [RuntimeError("renderer failed"), OSError("disk full")])
@@ -51,7 +57,7 @@ def test_zeile_19_matches_results_view(
         result,
         dividends=replace(result.dividends, total_foreign_shares=Decimal(dividends)),
         interest=replace(result.interest, total=Decimal(interest)),
-        stock_sales=replace(result.stock_sales, gains=Decimal(gains), losses=Decimal(losses)),
+        stock_sales=_stock_sales(gains, losses),
     )
 
     content = export_elster_mapping(tmp_path, result, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
@@ -158,7 +164,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
                 foreign_creditable_by_country=(("US", Decimal("7.50")),),
             ),
         ),
-        stock_sales=replace(result.stock_sales, gains=Decimal("150.0"), losses=Decimal("-30.0")),
+        stock_sales=_stock_sales(150, -30),
         standalone_tax_summary=WithholdingTaxSummary(
             domestic=Decimal("10.55"),
             domestic_capital_gains_tax=Decimal("10.0"),
