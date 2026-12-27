@@ -28,7 +28,7 @@ The application adds withholding tax from `Kosten` to dividend and interest net 
 
 ## Stock sales
 
-The application matches sales and purchases by ISIN using FIFO. Realized gain or loss is net sale proceeds in EUR less the matched acquisition costs in EUR. The CSV field `Nettobetrag` includes purchase and sale charges. With a multi-year export, only income and sales for the selected tax year are reported, while earlier purchases supply the acquisition costs.
+The application trims whitespace and uppercases ISINs before applying tax rules and matching sales to purchases using FIFO. Realized gain or loss is net sale proceeds in EUR less the matched acquisition costs in EUR. The CSV field `Nettobetrag` includes purchase and sale charges. With a multi-year export, only income and sales for the selected tax year are reported, while earlier purchases supply the acquisition costs.
 
 For stock sales without German withholding, the ELSTER report includes the net result in capital income without domestic withholding and lists stock gains and losses separately. A CSV with no sale transactions produces no stock-sale entry.
 
