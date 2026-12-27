@@ -71,7 +71,7 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
         f"2. Anlage KAP (Ausländische Zinsen):   {format_amount(rt.interest.income_without_domestic_tax, round_amount)}"
     )
     logger.info(zinsen_text)
-    if columns.WITHHOLDING_TAX_EUR in rt.df.columns or not rt.withholding_tax_transactions.is_empty():
+    if result.has_withholding_tax_data:
         logger.info(
             f"3. Anlage KAP ({line_label(kap.foreign_tax if kap else None, 'Anrechenbare ausländische Steuern')}): "
             f"{format_amount(wts.foreign_creditable, round_amount)}"
@@ -105,7 +105,7 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
         logger.info(
             f"   Summe deutsche Kapitalertragsteuer einschließlich Soli: {format_amount(wts.domestic, round_amount)}"
         )
-    warning = format_unclassified_withholding_tax_warning(rt.unclassified_withholding_tax_warning, round_amount)
+    warning = format_unclassified_withholding_tax_warning(wts.unclassified, round_amount)
     if warning is not None:
         logger.warning(warning)
     stock_sales_text = (

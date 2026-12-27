@@ -90,8 +90,8 @@ def evaluate_transactions(
 
     return Result(
         tax_year=tax_year,
-        df=transactions,
-        tax_year_df=tax_year_transactions,
+        has_withholding_tax_data=columns.WITHHOLDING_TAX_EUR in transactions.columns
+        or not standalone_transactions.is_empty(),
         dividends=dividends,
         interest=interest,
         stock_sales=stock_sales,

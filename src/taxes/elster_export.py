@@ -30,7 +30,7 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
     else:
         lines.extend(["> Die Beträge stehen bei den zugehörigen ELSTER-Formularzeilen.", ""])
 
-    warning = format_unclassified_withholding_tax_warning(result.unclassified_withholding_tax_warning, round_amount)
+    warning = format_unclassified_withholding_tax_warning(withholding_tax_summary.unclassified, round_amount)
     if warning is not None:
         lines.extend([f"> **Warnung:** {warning}", ""])
 
