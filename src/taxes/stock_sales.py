@@ -88,7 +88,7 @@ def match_stock_sales(dataframe: pl.DataFrame, purchase_types: list[str], sale_t
     sales: list[StockSale] = []
 
     for row, day, isin, raw_quantity, transaction_type in transactions.iter_rows():
-        isin = isin.strip()
+        isin = isin.strip().upper()
         quantity = _to_decimal(raw_quantity)
         if quantity <= QUANTITY_ZERO:
             raise ValueError(f"Ungültige Anzahl für {isin}: {quantity}")

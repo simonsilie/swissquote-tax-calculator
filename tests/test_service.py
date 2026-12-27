@@ -93,7 +93,7 @@ def test_evaluate_transactions_rejects_sales_of_funds() -> None:
     # Arrange
     sales = transactions(
         Transaktionen=["Kauf", "Verkauf", "Kauf"],
-        ISIN=["IE00B3RBWM25"] * 3,
+        ISIN=["ie00b3rbwm25"] * 3,
         Nettobetrag=[-100.0, 120.0, -100.0],
     )
     rules = SecurityTaxRules({"IE00B3RBWM25": SecurityTaxRule("IE", "foreign", 0.0, "fund")})
@@ -146,7 +146,7 @@ def test_fifo_uses_prior_year_trades_and_skips_later_sales(later_sale_is_fund: b
             datetime(2026, 1, 1),
         ],
         Transaktionen=["Kauf", "Verkauf", "Kauf", "Verkauf", "Verkauf"],
-        ISIN=["US0000000001", "US0000000001", "US0000000001", "US0000000001", "IE00B3RBWM25"],
+        ISIN=["us0000000001", "US0000000001", "Us0000000001", "uS0000000001", "IE00B3RBWM25"],
         Anzahl=[1.0] * 5,
         Nettobetrag=[-80.0, 90.0, -100.0, 120.0, 110.0],
         Kosten=[0.0] * 5,

@@ -84,7 +84,7 @@ def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFram
     for row, isin, currency, day, amount in bookings.iter_rows():
         if not isin:
             continue
-        security = (isin.upper(), currency)
+        security = (isin, currency)
         security_charges = charges[security]
         candidates = security_charges[abs(amount)]
         if amount < 0:
@@ -126,7 +126,7 @@ def _summarize_dividends(
     has_domestic_tax = has_embedded_domestic_tax(tagged)
     unresolved = pl.lit(False)
     if columns.ISIN in tagged.columns and not standalone_taxes.is_empty():
-        isin = pl.col(columns.ISIN).cast(pl.String).str.to_uppercase()
+        isin = pl.col(columns.ISIN)
         date = pl.col(columns.DATE).dt.date()
         payment = pl.struct(isin, date)
         dividend_dates = (
