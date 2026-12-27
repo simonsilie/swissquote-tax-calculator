@@ -210,9 +210,6 @@ def _summarize_dividends(
             .otherwise(form)
             .alias(columns.FORM)
         ),
-        domestic_shares=domestic_shares,
-        foreign_shares=foreign_shares,
-        funds=funds,
         total_domestic_shares=_gross_total(domestic_shares),
         total_domestic_shares_with_tax=_gross_total(domestic_shares.filter(has_domestic_tax)),
         total_domestic_shares_unresolved=_gross_total(domestic_shares.filter(unresolved)),

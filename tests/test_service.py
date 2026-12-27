@@ -162,7 +162,6 @@ def test_fifo_uses_prior_year_trades_and_skips_later_sales(later_sale_is_fund: b
 
     assert result.stock_sales.gains == pytest.approx(20.0)
     assert result.stock_sales.transactions["ISIN"].to_list() == ["US0000000001"]
-    assert result.df["Datum"].dt.year().to_list() == [2024, 2024, 2024, 2025]
 
 
 def test_fifo_preserves_prior_partial_lot_cost_allocation() -> None:
@@ -268,6 +267,4 @@ def test_unclassified_costs_for_distinct_isins_do_not_cancel_warning() -> None:
 
     result = evaluate_transactions(data, SecurityTaxRules(), FakeFXRateFetcher({}))
 
-    warning = result.unclassified_withholding_tax_warning
-    assert warning is not None
-    assert warning.amount == 30
+    assert result.withholding_tax_summary.unclassified == 30

@@ -62,13 +62,9 @@ def sample_result(*, with_tax: bool = True, swiss: bool = False) -> Result:
     )
     return Result(
         tax_year=2025,
-        df=transactions,
-        tax_year_df=transactions,
+        has_withholding_tax_data=with_tax,
         dividends=DividendSummary(
             transactions=transactions,
-            domestic_shares=empty if with_tax else transactions,
-            foreign_shares=transactions if with_tax else empty,
-            funds=empty,
             total_domestic_shares=Decimal(0) if with_tax else Decimal(str(total)),
             total_foreign_shares=Decimal(str(total)) if with_tax else Decimal(0),
             tax_summary=tax,

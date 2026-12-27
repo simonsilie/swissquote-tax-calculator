@@ -26,19 +26,7 @@ class FundDistributionSummary:
 
 @dataclass(frozen=True)
 class DividendSummary:
-    """Dividend income grouped by the German tax form it is reported on.
-
-    ``transactions`` holds every dividend of the tax year including the
-    ``Formular`` and ``Fundart`` tag columns. ``domestic_shares`` includes all
-    German share dividends. ``foreign_shares`` and ``funds`` hold the rows for
-    Anlage KAP ausländisch and KAP-INV, respectively. ``tax_summary`` contains
-    the withholding tax embedded in the dividend rows.
-    """
-
     transactions: pl.DataFrame
-    domestic_shares: pl.DataFrame
-    foreign_shares: pl.DataFrame
-    funds: pl.DataFrame
     total_domestic_shares: Amount
     total_foreign_shares: Amount
     tax_summary: WithholdingTaxSummary
@@ -97,11 +85,6 @@ class StockSalesSummary:
 
 
 @dataclass(frozen=True)
-class UnclassifiedWithholdingTaxWarning:
-    amount: Amount
-
-
-@dataclass(frozen=True)
 class Result:
     """Outcome of ``calculate_taxes`` for a single tax year.
 
@@ -111,8 +94,7 @@ class Result:
     """
 
     tax_year: int
-    df: pl.DataFrame
-    tax_year_df: pl.DataFrame
+    has_withholding_tax_data: bool
     dividends: DividendSummary
     interest: InterestSummary
     stock_sales: StockSalesSummary
@@ -134,8 +116,3 @@ class Result:
             + self.interest.income_without_domestic_tax
             + Fraction(self.stock_sales.total)
         )
-
-    @property
-    def unclassified_withholding_tax_warning(self) -> UnclassifiedWithholdingTaxWarning | None:
-        amount = self.withholding_tax_summary.unclassified
-        return UnclassifiedWithholdingTaxWarning(amount) if amount else None

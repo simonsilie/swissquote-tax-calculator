@@ -131,7 +131,7 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
 
     kap = KAP_LINES.get(result.tax_year)
     withholding_tax: WithholdingTaxView | None = None
-    if columns.WITHHOLDING_TAX_EUR in result.df.columns or not result.withholding_tax_transactions.is_empty():
+    if result.has_withholding_tax_data:
         summary = result.withholding_tax_summary
         withholding_tax = WithholdingTaxView(
             creditable_metric=Metric(
@@ -164,9 +164,7 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
                 ),
                 Metric("Summe dt. KapSt + Soli", fmt(summary.domestic)),
             ),
-            unclassified_note=format_unclassified_withholding_tax_warning(
-                result.unclassified_withholding_tax_warning, round_amount
-            ),
+            unclassified_note=format_unclassified_withholding_tax_warning(summary.unclassified, round_amount),
         )
 
     dividend_metrics = [

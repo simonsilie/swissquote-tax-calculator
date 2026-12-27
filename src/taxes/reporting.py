@@ -7,7 +7,7 @@ from loguru import logger
 from taxes import columns
 from taxes.currency_conversion import FX_RATE, sum_eur_amounts
 from taxes.money import Amount
-from taxes.result import Result, UnclassifiedWithholdingTaxWarning
+from taxes.result import Result
 
 
 def format_amount(value: Amount, round_amount: bool) -> str:
@@ -18,14 +18,12 @@ def format_amount(value: Amount, round_amount: bool) -> str:
     return f"{exact:.2f} EUR"
 
 
-def format_unclassified_withholding_tax_warning(
-    warning: UnclassifiedWithholdingTaxWarning | None, round_amount: bool
-) -> str | None:
-    if warning is None:
+def format_unclassified_withholding_tax_warning(amount: Amount, round_amount: bool) -> str | None:
+    if not amount:
         return None
     return (
         "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): "
-        f"{format_amount(warning.amount, round_amount)}"
+        f"{format_amount(amount, round_amount)}"
     )
 
 
