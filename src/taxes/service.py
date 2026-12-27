@@ -51,13 +51,17 @@ def evaluate_transactions(
     logger.info(f"=== AUSWERTUNG FÜR STEUERJAHR {tax_year} ===")
     booking_year = pl.col(columns.DATE).dt.year()
     in_tax_year = booking_year == tax_year
+    if columns.ISIN in transactions.columns:
+        transactions = transactions.with_columns(
+            pl.col(columns.ISIN).cast(pl.String).str.strip_chars().str.to_uppercase()
+        )
     sales_in_tax_year = _of_types(transactions.filter(in_tax_year), SALE_TYPES)
     _reject_fund_sales(sales_in_tax_year, rules)
 
     relevant = in_tax_year
     if columns.ISIN in transactions.columns and not sales_in_tax_year.is_empty():
-        isin = pl.col(columns.ISIN).str.strip_chars()
-        sold_isins = sales_in_tax_year[columns.ISIN].str.strip_chars().unique()
+        isin = pl.col(columns.ISIN)
+        sold_isins = sales_in_tax_year[columns.ISIN].unique()
         trades = pl.col(columns.TRANSACTION_TYPE).is_in(PURCHASE_TYPES + SALE_TYPES)
         relevant |= (booking_year < tax_year) & trades & isin.is_in(sold_isins.implode())
     transactions = transactions.filter(relevant)
