@@ -82,6 +82,14 @@ def test_cache_read_error_propagates(tmp_path: Path) -> None:
         cache.load()
 
 
+def test_fetcher_reports_unreadable_cache(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Wechselkurs-Cache") as caught:
+        DailyFXRateFetcher(cache_file=tmp_path, offline=True)
+
+    assert isinstance(caught.value.__cause__, IsADirectoryError)
+    assert str(tmp_path) in str(caught.value)
+
+
 def test_cache_write_error_propagates(tmp_path: Path) -> None:
     # Arrange
     parent = tmp_path / "file"
