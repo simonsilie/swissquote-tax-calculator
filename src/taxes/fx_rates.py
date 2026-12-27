@@ -174,7 +174,10 @@ class DailyFXRateFetcher:
         self.cache_file = cache_file or CACHE_FILE
         self._store = cache if cache is not None else JsonFXRateCache(self.cache_file)
         self._fetch_json = fetch_json
-        self._cache = self._store.load()
+        try:
+            self._cache = self._store.load()
+        except OSError as error:
+            raise ValueError(f"Wechselkurs-Cache konnte nicht gelesen werden: {error}") from error
         self._offline = False
         if offline is not None:
             self._offline = offline
