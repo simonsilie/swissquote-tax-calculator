@@ -48,7 +48,7 @@ def test_partial_sale_costs_split_that_does_not_divide_evenly() -> None:
         {
             "Datum": [date(2025, 1, 1), date(2025, 6, 1), date(2025, 7, 1)],
             "Transaktionen": ["Kauf", "Verkauf", "Verkauf"],
-            "ISIN": ["DE0000000001"] * 3,
+            "ISIN": ["de0000000001", "De0000000001", "DE0000000001"],
             "Anzahl": [2.0, 1.0, 1.0],
             "Nettobetrag_EUR": [-1000.01, 750.0, 750.0],
         }
