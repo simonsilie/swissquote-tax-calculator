@@ -153,8 +153,12 @@ fund_type = "equity"
     assert cli.returncode == 0, cli.stderr
     report = (tmp_path / "tax_summary_elster.md").read_text()
     rows = [line.strip("| ").split(" | ") for line in report.splitlines() if line.startswith("| Anlage")]
-    assert len(rows) == 9
+    assert len(rows) == 7
     metrics = [(metric.label, metric.value) for metric in calculator_app.metric]
+    for label in ("Aktiengewinne", "Aktienverluste"):
+        assert all(row[2] != label for row in rows)
+        assert all(label not in title for title, _ in metrics)
+        assert label not in cli.stdout
     for form, line, label, amount, *_ in rows:
         title = f"Zeile {line} - {label}"
         assert (title, amount) in metrics
