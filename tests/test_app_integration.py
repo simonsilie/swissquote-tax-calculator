@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 from taxes import app, elster_export, fx_rates
 from taxes.result import Result
 from taxes.service import TaxConfig
+from tests.cli_test_helpers import run_cli
 from tests.fakes import write_fake_pdf
 
 
@@ -115,3 +116,53 @@ def test_rate_failure_is_shown_without_a_traceback(calculator_app: AppTest, monk
     assert not calculator_app.exception
     assert "Wechselkurs für GBP am 2025-12-31" in calculator_app.error[0].value
     assert not calculator_app.download_button
+
+
+@pytest.mark.parametrize("rounded", [False, True])
+def test_form_totals_agree_in_app_cli_and_export(calculator_app: AppTest, tmp_path: Path, rounded: bool) -> None:
+    csv = """Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
+01-03-2025 09:00:00;Zinsen auf Einlagen;DE0007164600;73.625;-26.375;EUR
+01-03-2025 09:00:00;Dividende;DE0007164600;73.625;-26.375;EUR
+01-03-2025 09:00:00;Zinsen auf Einlagen;;10.00;0.00;EUR
+01-03-2025 09:00:00;Dividende;IE0000000001;50.50;0.00;EUR
+"""
+    rules = """[[security]]
+isin = "DE0007164600"
+source_country = "DE"
+tax_treatment = "domestic"
+max_creditable_rate = 0.0
+[[security]]
+isin = "IE0000000001"
+source_country = "IE"
+tax_treatment = "foreign"
+max_creditable_rate = 0.0
+instrument = "fund"
+fund_type = "equity"
+"""
+    (tmp_path / "withholding-tax-rules.toml").write_text(rules)
+    calculator_app.file_uploader[0].set_value(("mixed.csv", csv.encode("latin1"), "text/csv"))
+    calculator_app.checkbox[0].set_value(rounded)
+    args = ["--no-details", "--output", str(tmp_path)]
+    if rounded:
+        args.append("--round")
+
+    calculator_app.button[0].click().run()
+    cli = run_cli(csv, args, withholding_tax_rules=rules)
+
+    assert not calculator_app.exception
+    assert cli.returncode == 0, cli.stderr
+    report = (tmp_path / "tax_summary_elster.md").read_text()
+    rows = [line.strip("| ").split(" | ") for line in report.splitlines() if line.startswith("| Anlage")]
+    assert len(rows) == 9
+    metrics = [(metric.label, metric.value) for metric in calculator_app.metric]
+    for form, line, label, amount, *_ in rows:
+        title = f"Zeile {line} - {label}"
+        assert (title, amount) in metrics
+        assert f"{form} ({title}): {amount}" in cli.stdout
+    assert cli.stdout.count("Zeile 7 -") == 1
+    assert [value for label, value in metrics if label.startswith("Zeile 7 -")] == [
+        "200 EUR" if rounded else "200.00 EUR"
+    ]
+    assert ("Zinsen mit inländischem Steuerabzug", "100 EUR" if rounded else "100.00 EUR") in metrics
+    assert ("Ausländische Zinsen", "10 EUR" if rounded else "10.00 EUR") in metrics
+    assert ("Zeile 37 - Kapitalertragsteuer", "50 EUR" if rounded else "50.00 EUR") in metrics

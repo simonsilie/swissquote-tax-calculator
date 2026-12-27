@@ -34,6 +34,8 @@ For stock sales without German withholding, the ELSTER report includes the net r
 
 ## Anlage KAP line mapping
 
+The CLI, Streamlit app and ELSTER report show one total per form line. Line 7 combines dividends and interest subject to domestic withholding. The CLI and app show the components separately below the form totals.
+
 | Report entry | 2025 | 2026 |
 | --- | ---: | ---: |
 | Income with domestic withholding | 7 | 7 |

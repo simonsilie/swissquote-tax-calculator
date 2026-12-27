@@ -8,14 +8,8 @@ from loguru import logger
 
 from taxes import columns
 from taxes.elster_export import export_elster_mapping
-from taxes.elster_forms import KAP_LINES, line_label
-from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS
-from taxes.reporting import (
-    export_details,
-    format_amount,
-    format_unclassified_withholding_tax_warning,
-    print_section,
-)
+from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, build_results_view
+from taxes.reporting import export_details, print_section
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
 
@@ -38,92 +32,21 @@ def parse_args() -> Namespace:
 
 
 def _print_cli_output(result: Result, *, round_amount: bool) -> None:
-    rt = result
-    wts = rt.withholding_tax_summary
-    kap = KAP_LINES.get(rt.tax_year)
-    logger.info("1. Dividenden und Fondsausschüttungen")
-    logger.info(
-        f"   Anlage KAP ({line_label(kap.domestic_income if kap else None, 'Inländische Kapitalerträge ohne inländischen Steuerabzug')}): "
-        f"{format_amount(rt.dividends.total_domestic_shares_without_tax, round_amount)}"
-    )
-    if rt.dividends.income_with_domestic_tax:
-        taxed_label = line_label(
-            kap.income_with_domestic_tax if kap else None, "Kapitalerträge mit inländischem Steuerabzug"
-        )
-        logger.info(
-            f"   Anlage KAP ({taxed_label}): {format_amount(rt.dividends.income_with_domestic_tax, round_amount)}"
-        )
-    if rt.dividends.income_with_unresolved_tax:
-        logger.info(
-            "   Dividenden mit ungeklärter Steuerzuordnung: "
-            f"{format_amount(rt.dividends.income_with_unresolved_tax, round_amount)}"
-        )
-    logger.info(
-        f"   Anlage KAP (Ausländische Dividenden): {format_amount(rt.dividends.total_foreign_shares, round_amount)}"
-    )
-    logger.info(
-        "   Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): "
-        f"{format_amount(rt.dividends.total_funds, round_amount)}"
-    )
-    if rt.interest.income_with_domestic_tax:
-        taxed_label = line_label(kap.income_with_domestic_tax if kap else None, "Zinsen mit inländischem Steuerabzug")
-        logger.info(f"Anlage KAP ({taxed_label}): {format_amount(rt.interest.income_with_domestic_tax, round_amount)}")
-    zinsen_text = (
-        f"2. Anlage KAP (Ausländische Zinsen):   {format_amount(rt.interest.income_without_domestic_tax, round_amount)}"
-    )
-    logger.info(zinsen_text)
-    if result.has_withholding_tax_data:
-        logger.info(
-            f"3. Anlage KAP ({line_label(kap.foreign_tax if kap else None, 'Anrechenbare ausländische Steuern')}): "
-            f"{format_amount(wts.foreign_creditable, round_amount)}"
-        )
-        for country, amount in wts.foreign_creditable_by_country:
-            logger.info(f"   {country}: {format_amount(amount, round_amount)}")
-        logger.info(
-            "   Davon Quellensteuer auf Dividenden: "
-            f"{format_amount(rt.dividends.tax_summary.foreign_creditable, round_amount)}"
-        )
-        logger.info(
-            f"   Davon Quellensteuer auf Zinsen: {format_amount(rt.interest.tax_summary.foreign_creditable, round_amount)}"
-        )
-        if wts.foreign_excess:
-            logger.info(
-                f"   Nicht anrechenbarer ausländischer Steuerüberhang: {format_amount(wts.foreign_excess, round_amount)}"
-            )
-        if wts.swiss_refundable:
-            logger.info(
-                "   Davon Schweizer Verrechnungssteuer, separat rückforderbar: "
-                f"{format_amount(wts.swiss_refundable, round_amount)} "
-                "(Über eF85 direkt bei der Schweizer ESTV zurückzufordern)"
-            )
-        logger.info("4. Anlage KAP (Steueranrechnung):")
-        logger.info(
-            f"   {line_label(kap.capital_gains_tax if kap else None, 'Kapitalertragsteuer')}: {format_amount(wts.domestic_capital_gains_tax, round_amount)}"
-        )
-        logger.info(
-            f"   {line_label(kap.solidarity_surcharge if kap else None, 'Solidaritätszuschlag')}: {format_amount(wts.domestic_solidarity_surcharge, round_amount)}"
-        )
-        logger.info(
-            f"   Summe deutsche Kapitalertragsteuer einschließlich Soli: {format_amount(wts.domestic, round_amount)}"
-        )
-    warning = format_unclassified_withholding_tax_warning(wts.unclassified, round_amount)
-    if warning is not None:
-        logger.warning(warning)
-    stock_sales_text = (
-        f"5. Realisierte Gewinne/Verluste aus Aktienverkäufen: {format_amount(rt.stock_sales.total, round_amount)}"
-    )
-    logger.info(stock_sales_text)
-    if rt.stock_sales.transactions.is_empty():
-        logger.info("   Anlage KAP: Keine Eintragung für Aktienverkäufe (keine Verkaufstransaktionen).")
-
-    gain_label = line_label(kap.stock_gains if kap else None, "Aktiengewinne")
-    loss_label = line_label(kap.stock_losses if kap else None, "Aktienverluste")
-    if rt.stock_sales.gains:
-        logger.info(f"   {gain_label}: {format_amount(rt.stock_sales.gains, round_amount)}")
-    if rt.stock_sales.losses:
-        logger.info(f"   {loss_label}: {format_amount(abs(rt.stock_sales.losses), round_amount)}")
-    foreign_label = line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge")
-    logger.info(f"Anlage KAP ({foreign_label}): {format_amount(rt.foreign_capital_income, round_amount)}")
+    view = build_results_view(result, round_amount=round_amount)
+    for form, metrics in (("Anlage KAP", view.kap), ("Anlage KAP-INV", view.kap_inv)):
+        for metric in metrics:
+            logger.info(f"{form} ({metric.label}): {metric.value}")
+    if result.stock_sales.transactions.is_empty():
+        logger.info("Keine Eintragung für Aktienverkäufe (keine Verkaufstransaktionen).")
+    logger.info("Aufschlüsselung")
+    for metric in view.breakdown:
+        logger.info(f"   {metric.label}: {metric.value}")
+    for country, amount in view.country_breakdown:
+        logger.info(f"   Anrechenbare Quellensteuer {country}: {amount}")
+    for note in view.notes:
+        logger.info(note)
+    if view.unclassified_note:
+        logger.warning(view.unclassified_note)
 
 
 def _print_cli_details(result: Result, *, round_amount: bool) -> None:
