@@ -546,6 +546,7 @@ def test_missing_exchange_rate_is_reported_by_the_offline_source() -> None:
     result = run_cli(csv_content, [])
 
     assert result.returncode != 0
+    assert "Wechselkurs für GBP am 2025-12-31" in result.stderr
     assert "No offline FX rate for 'GBP' on 2025-12-31" in result.stderr
 
 

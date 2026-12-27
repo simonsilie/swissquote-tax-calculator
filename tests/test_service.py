@@ -268,3 +268,16 @@ def test_unclassified_costs_for_distinct_isins_do_not_cancel_warning() -> None:
     result = evaluate_transactions(data, SecurityTaxRules(), FakeFXRateFetcher({}))
 
     assert result.withholding_tax_summary.unclassified == 30
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timeout"), RuntimeError("retries exhausted")])
+def test_rate_failure_keeps_currency_date_and_cause(error: Exception) -> None:
+    def fail(url: str) -> object:
+        raise error
+
+    fetcher = DailyFXRateFetcher(cache=MemoryFXRateCache(), fetch_json=fail, offline=False)
+
+    with pytest.raises(ValueError, match="Wechselkurs für USD am 2025-03-01") as caught:
+        evaluate_transactions(transactions().head(1), SecurityTaxRules(), fetcher)
+
+    assert caught.value.__cause__ is error
