@@ -1,5 +1,6 @@
 from decimal import Decimal
 from fractions import Fraction
+from http.client import HTTPException
 
 import polars as pl
 
@@ -17,9 +18,13 @@ _BOOKING_COLUMNS = {
 def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher, *, required: pl.Expr | None = None) -> pl.DataFrame:
     rate_source = dataframe.filter(required) if required is not None else dataframe
     unique_pairs = rate_source.select(pl.col(columns.DATE).dt.date(), columns.CURRENCY).unique()
-    rate_rows = [
-        (day, currency, Decimal(str(fetcher.get_rate(day, currency)))) for day, currency in unique_pairs.iter_rows()
-    ]
+    rate_rows = []
+    for day, currency in unique_pairs.iter_rows():
+        try:
+            rate = fetcher.get_rate(day, currency)
+        except (OSError, RuntimeError, ValueError, HTTPException) as error:
+            raise ValueError(f"Wechselkurs für {currency} am {day} konnte nicht abgerufen werden: {error}") from error
+        rate_rows.append((day, currency, Decimal(str(rate))))
     rates = pl.DataFrame(
         rate_rows, schema={"_fx_date": pl.Date, columns.CURRENCY: pl.String, FX_RATE: AMOUNT_DTYPE}, orient="row"
     )

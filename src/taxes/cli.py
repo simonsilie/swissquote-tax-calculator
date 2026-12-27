@@ -162,7 +162,7 @@ def main(*, pdf_renderer: Callable[[str, Path], None] | None = None) -> None:
         config = TaxConfig(csv_file=args.csv_file, tax_year=args.tax_year)
         result = calculate_taxes(config)
     except ValueError as error:
-        sys.exit(str(error))
+        raise SystemExit(str(error)) from error
 
     _print_cli_output(result, round_amount=args.round)
 

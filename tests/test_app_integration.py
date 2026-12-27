@@ -104,3 +104,14 @@ def test_app_launcher_preserves_streamlit_exit_code(tmp_path: Path, exit_code: i
 
     # Assert
     assert result.returncode == exit_code, result.stderr
+
+
+def test_rate_failure_is_shown_without_a_traceback(calculator_app: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SWISSQUOTE_TAX_OFFLINE", "true")
+    calculator_app.file_uploader[0].set_value(("rates.csv", CSV_CONTENT.replace(b"EUR", b"GBP"), "text/csv"))
+
+    calculator_app.button[0].click().run()
+
+    assert not calculator_app.exception
+    assert "Wechselkurs für GBP am 2025-12-31" in calculator_app.error[0].value
+    assert not calculator_app.download_button
