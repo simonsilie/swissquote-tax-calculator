@@ -7,7 +7,7 @@ import pytest
 from taxes.fx_rates import DailyFXRateFetcher
 from taxes.reporting import format_amount
 from taxes.service import TaxConfig, evaluate_transactions
-from taxes.withholding_tax import SecurityTaxRule, SecurityTaxRules
+from taxes.tax_rules import SecurityTaxRule, SecurityTaxRules
 from tests.fakes import FakeFXRateFetcher, FakeJsonAPI, MemoryFXRateCache
 
 
@@ -55,23 +55,29 @@ def test_evaluate_transactions_reports_the_selected_tax_year_in_eur() -> None:
 
 
 @pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("rebooked", [False, True])
+@pytest.mark.parametrize("rebooked", [None, datetime(2026, 7, 1, 13), datetime(2026, 7, 2)])
 @pytest.mark.parametrize("refunds", [(26.375,), (25.0, 1.375)])
 def test_domestic_tax_reversal_matches_in_booking_currency(
-    embedded: bool, rebooked: bool, refunds: tuple[float, ...]
+    embedded: bool, rebooked: datetime | None, refunds: tuple[float, ...]
 ) -> None:
     rows = [(datetime(2026, 6, 30, 9), "Dividende", 83.625 if embedded else 110.0, -26.375 if embedded else 0.0)]
     if not embedded:
         rows.append((datetime(2026, 6, 30, 12), "Steuerrückbehalt", -26.375, 0.0))
     rows.extend((datetime(2026, 7, 1), "Steuerrückbehalt", refund, 0.0) for refund in refunds)
     if rebooked:
-        rows.append((datetime(2026, 7, 2), "Steuerrückbehalt", -26.375, 0.0))
+        rows.append((rebooked, "Steuerrückbehalt", -26.375, 0.0))
     data = pl.DataFrame(rows, schema=["Datum", "Transaktionen", "Nettobetrag", "Kosten"], orient="row").with_columns(
         pl.lit("DE0007164600").alias("ISIN"),
         pl.lit("CHF").alias("Währung"),
     )
     fetcher = DailyFXRateFetcher(
-        cache=MemoryFXRateCache({"2026-06-30": {"CHF": 1.10}, "2026-07-01": {"CHF": 1.25}, "2026-07-02": {"CHF": 1.0}}),
+        cache=MemoryFXRateCache(
+            {
+                "2026-06-30": {"CHF": 1.10},
+                "2026-07-01": {"CHF": 1.0 if rebooked and rebooked.day == 1 else 1.25},
+                "2026-07-02": {"CHF": 1.0},
+            }
+        ),
         fetch_json=FakeJsonAPI(),
         offline=False,
     )
@@ -281,3 +287,29 @@ def test_rate_failure_keeps_currency_date_and_cause(error: Exception) -> None:
         evaluate_transactions(transactions().head(1), SecurityTaxRules(), fetcher)
 
     assert caught.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    ("tax_bookings", "unresolved"),
+    [((-10,), False), ((10,), False), ((10, 10), False), ((25,), True), ((10, 15), True)],
+)
+def test_refunds_only_make_embedded_tax_uncertain_if_they_can_cancel_it(
+    tax_bookings: tuple[int, ...], unresolved: bool
+) -> None:
+    size = 2 + len(tax_bookings)
+    data = pl.DataFrame(
+        dict(
+            Datum=[datetime(2025, 6, 1), datetime(2025, 7, 1)] + [datetime(2025, 7, day) for day in range(2, size)],
+            Transaktionen=["Dividende"] * 2 + ["Steuerrückbehalt"] * len(tax_bookings),
+            ISIN=["DE0007164600"] * size,
+            Nettobetrag=[75, 75, *tax_bookings],
+            Kosten=[-25, -25] + [0] * len(tax_bookings),
+            Währung=["EUR"] * size,
+        )
+    )
+    rules = SecurityTaxRules({"DE0007164600": SecurityTaxRule("DE", "domestic", 0.0)})
+
+    result = evaluate_transactions(data, rules, FakeFXRateFetcher({}))
+
+    assert result.dividends.income_with_unresolved_tax == (200 if unresolved else 0)
+    assert result.income_with_domestic_tax == (0 if unresolved else 200)
