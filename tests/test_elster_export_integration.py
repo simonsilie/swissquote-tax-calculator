@@ -1,10 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from taxes.elster_export import export_elster_mapping
-from taxes.presenter import build_details_view, build_results_view, export_summary
+from taxes.elster_export import export_elster_mapping, summary_downloads
+from taxes.presenter import build_details_view, build_results_view
 from taxes.result import FundDistributionSummary
 from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
@@ -52,7 +54,7 @@ def test_zeile_19_matches_results_view(
         stock_sales=replace(result.stock_sales, gains=Decimal(gains), losses=Decimal(losses)),
     )
 
-    content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
+    content = export_elster_mapping(tmp_path, result, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
         encoding="utf-8"
     )
     view = build_results_view(result, round_amount=round_amount)
@@ -83,7 +85,7 @@ def test_half_euro_rounds_identically_for_equivalent_csv_totals(tmp_path: Path, 
 
     result = calculate_taxes(TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"EUR": 1.0})))
     view = build_results_view(result, round_amount=True)
-    content = export_summary(result, tmp_path, round_amount=True, pdf_renderer=write_fake_pdf).read_text(
+    content = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf).read_text(
         encoding="utf-8"
     )
 
@@ -120,9 +122,9 @@ def test_fx_income_rounds_equally_for_single_and_split_bookings(
         result = calculate_taxes(config)
         view = build_results_view(result, round_amount=round_amount)
         details = build_details_view(result, round_amount=round_amount)
-        content = export_summary(result, tmp_path, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
-            encoding="utf-8"
-        )
+        content = export_elster_mapping(
+            tmp_path, result, round_amount=round_amount, pdf_renderer=write_fake_pdf
+        ).read_text(encoding="utf-8")
 
         assert result.foreign_capital_income == Decimal(exact_total)
         assert view.foreign_income_metric.value == expected
@@ -229,7 +231,7 @@ def test_domestic_tax_on_interest_is_included_in_zeile_7(tmp_path: Path) -> None
     result = calculate_taxes(
         TaxConfig(csv_path, withholding_tax_rules_path=rule_path, fx_fetcher=FakeFXRateFetcher({}))
     )
-    content = export_summary(result, tmp_path, round_amount=False, pdf_renderer=write_fake_pdf).read_text(
+    content = export_elster_mapping(tmp_path, result, round_amount=False, pdf_renderer=write_fake_pdf).read_text(
         encoding="utf-8"
     )
     view = build_results_view(result, round_amount=False)
@@ -240,3 +242,31 @@ def test_domestic_tax_on_interest_is_included_in_zeile_7(tmp_path: Path) -> None
     assert view.interest_metric.value == "10.00 EUR"
     assert view.domestic_interest_metric is not None
     assert view.domestic_interest_metric.value == "100.00 EUR"
+
+
+def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:
+    first = sample_result()
+    second = replace(sample_result(swiss=True), tax_year=2026)
+    barrier = Barrier(2)
+
+    def overlapping_renderer(html: str, path: Path) -> None:
+        barrier.wait(timeout=10)
+        write_fake_pdf(html, path)
+        barrier.wait(timeout=10)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_export = pool.submit(summary_downloads, first, round_amount=True, pdf_renderer=overlapping_renderer)
+        second_export = pool.submit(summary_downloads, second, pdf_renderer=overlapping_renderer)
+        first_downloads = first_export.result(timeout=20)
+        second_downloads = second_export.result(timeout=20)
+
+    for downloads, own_year, own_amount, other_year, other_amount in (
+        (first_downloads, b"2025", b"8 EUR", b"2026", b"15.00 EUR"),
+        (second_downloads, b"2026", b"15.00 EUR", b"2025", b"8 EUR"),
+    ):
+        for document in downloads:
+            assert b"Steuerjahr " + own_year in document
+            assert b"Steuerjahr " + other_year not in document
+            assert own_amount in document
+            assert other_amount not in document
+        assert downloads[1].startswith(b"%PDF-FAKE")

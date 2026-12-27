@@ -5,17 +5,17 @@ from pathlib import Path
 
 import streamlit as st
 
+from taxes.elster_export import summary_downloads
 from taxes.presenter import (
     DetailsView,
     Metric,
-    Result,
     ResultsView,
     WithholdingTaxView,
     build_details_view,
     build_results_view,
-    calculate,
-    summary_downloads,
 )
+from taxes.result import Result
+from taxes.service import TaxConfig, calculate_taxes
 
 
 def _metric_row(metrics: tuple[Metric, ...]) -> None:
@@ -123,7 +123,7 @@ def main() -> None:
                 with tempfile.TemporaryDirectory() as directory:
                     csv_path = Path(directory) / "transactions.csv"
                     csv_path.write_bytes(csv_content)
-                    result = calculate(csv_path, tax_year=tax_year)
+                    result = calculate_taxes(TaxConfig(csv_path, tax_year))
             except ValueError as error:
                 st.error(str(error))
                 return

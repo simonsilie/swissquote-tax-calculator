@@ -1,43 +1,15 @@
-"""Presentation layer for the Streamlit app.
-
-Converts a tax calculation :class:`~taxes.result.Result` into plain-data
-view models and wraps the calculation and ELSTER export behind thin
-functions. The app imports only this module, which keeps Streamlit
-decoupled from the business logic and the UI logic unit-testable
-without Streamlit.
-"""
-
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import polars as pl
 
 from taxes import columns
-from taxes.elster_export import export_elster_mapping
 from taxes.elster_forms import KAP_LINES, line_label
 from taxes.currency_conversion import sum_eur_amounts
 from taxes.money import Amount
 from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 from taxes.result import Result
-from taxes.service import TaxConfig, calculate_taxes
-
-__all__ = [
-    "DetailTab",
-    "DetailsView",
-    "Metric",
-    "Result",
-    "ResultsView",
-    "WithholdingTaxView",
-    "build_details_view",
-    "build_results_view",
-    "calculate",
-    "export_summary",
-    "summary_downloads",
-]
 
 DETAIL_COLUMNS: tuple[str, ...] = (
     columns.DATE,
@@ -115,12 +87,6 @@ class DetailsView:
     """View model for the transaction details expander."""
 
     tabs: tuple[DetailTab, ...]
-
-
-def calculate(csv_file: Path, tax_year: int | None = None) -> Result:
-    """Run the tax calculation with the options the app collects."""
-    config = TaxConfig(csv_file=csv_file, tax_year=tax_year)
-    return calculate_taxes(config)
 
 
 def build_results_view(result: Result, *, round_amount: bool = False) -> ResultsView:
@@ -270,22 +236,3 @@ def build_details_view(result: Result, *, round_amount: bool = False) -> Details
             ),
         )
     )
-
-
-def export_summary(
-    result: Result,
-    output_dir: Path,
-    *,
-    round_amount: bool = False,
-    pdf_renderer: Callable[[str, Path], None] | None = None,
-) -> Path:
-    """Generate the ELSTER mapping files."""
-    return export_elster_mapping(output_dir, result, round_amount=round_amount, pdf_renderer=pdf_renderer)
-
-
-def summary_downloads(
-    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str, Path], None] | None = None
-) -> tuple[bytes, bytes]:
-    with TemporaryDirectory() as directory:
-        md_path = export_summary(result, Path(directory), round_amount=round_amount, pdf_renderer=pdf_renderer)
-        return md_path.read_bytes(), md_path.with_suffix(".pdf").read_bytes()

@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import markdown
@@ -226,3 +227,11 @@ def export_elster_mapping(
     _generate_pdf(md_path, pdf_renderer)
 
     return md_path
+
+
+def summary_downloads(
+    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str, Path], None] | None = None
+) -> tuple[bytes, bytes]:
+    with TemporaryDirectory() as directory:
+        md_path = export_elster_mapping(Path(directory), result, round_amount=round_amount, pdf_renderer=pdf_renderer)
+        return md_path.read_bytes(), md_path.with_suffix(".pdf").read_bytes()
