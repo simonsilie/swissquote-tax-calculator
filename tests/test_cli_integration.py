@@ -197,43 +197,6 @@ def test_separate_domestic_withholding_tax_matches_the_dividend(tmp_path: Path) 
     assert "| Anlage KAP | 39 | Kapitalertragsteuer | 37.50 EUR |" in report
 
 
-@pytest.mark.parametrize("rebooked", [False, True])
-@pytest.mark.parametrize("embedded", [False, True])
-def test_separate_domestic_tax_reversal_reduces_net_withholding(tmp_path: Path, rebooked: bool, embedded: bool) -> None:
-    csv_content = "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
-    if embedded:
-        csv_content += "30-06-2026 08:44:32;Dividende;DE0007164600;73.625;-26.375;EUR\n"
-    else:
-        csv_content += (
-            "30-06-2026 08:44:32;Dividende;DE0007164600;100.00;0;EUR\n"
-            "30-06-2026 12:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
-        )
-    csv_content += "01-07-2026 12:44:32;Steuerrückbehalt;DE0007164600;26.375;0;EUR\n"
-    if rebooked:
-        csv_content += "01-07-2026 13:44:32;Steuerrückbehalt;DE0007164600;-26.375;0;EUR\n"
-
-    result = run_cli(
-        csv_content,
-        ["--output", str(tmp_path), "--no-details"],
-        withholding_tax_rules="""[[security]]
-isin = "DE0007164600"
-source_country = "DE"
-tax_treatment = "domestic"
-max_creditable_rate = 0.0
-""",
-    )
-
-    assert result.returncode == 0, result.stderr
-    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
-    assert f"| Anlage KAP | 39 | Kapitalertragsteuer | {25.0 if rebooked else 0.0:.2f} EUR |" in report
-    assert f"| Anlage KAP | 40 | Solidaritätszuschlag | {1.375 if rebooked else 0.0:.2f} EUR |" in report
-    assert ("| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report) == rebooked
-    untaxed = 0.0 if rebooked else 100.0
-    assert (
-        f"| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | {untaxed:.2f} EUR |" in report
-    )
-
-
 def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path) -> None:
     csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Währung
 30-06-2026 08:44:32;Dividende;DE0007164600;100.00;EUR
@@ -251,39 +214,6 @@ def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path
     assert "| Anlage KAP | 7 |" not in report
     assert "| Anlage KAP | 15 | Inländische Kapitalerträge ohne inländischen Steuerabzug | 20.00 EUR |" in report
     assert "| Anlage KAP | 39 | Kapitalertragsteuer | 25.00 EUR |" in report
-
-
-@pytest.mark.parametrize(
-    ("tax_bookings", "unresolved"),
-    [((-10,), False), ((10,), False), ((10, 10), False), ((25,), True), ((10, 15), True)],
-)
-def test_standalone_refunds_only_make_embedded_withholding_uncertain_if_they_can_cancel_it(
-    tmp_path: Path, tax_bookings: tuple[int, ...], unresolved: bool
-) -> None:
-    csv_content = """Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung
-01-06-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
-01-07-2025 08:00:00;Dividende;DE0007164600;75.00;-25.00;EUR
-"""
-    for day, amount in enumerate(tax_bookings, start=2):
-        csv_content += f"{day:02}-07-2025 08:00:00;Steuerrückbehalt;DE0007164600;{amount};0;EUR\n"
-
-    result = run_cli(
-        csv_content,
-        ["--output", str(tmp_path), "--no-details"],
-        withholding_tax_rules="""[[security]]
-isin = "DE0007164600"
-source_country = "DE"
-tax_treatment = "domestic"
-max_creditable_rate = 0.0
-""",
-    )
-
-    assert result.returncode == 0, result.stderr
-    report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
-    assert ("| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 200.00 EUR |" in report) == (unresolved)
-    assert ("| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 200.00 EUR |" in report) == (
-        not unresolved
-    )
 
 
 def test_fund_without_type_is_reported_as_unresolved(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
+from typing import NamedTuple
 
 import polars as pl
 
@@ -29,98 +30,127 @@ def evaluate_dividends(
     dividends, dividend_tax_summary = classify_embedded_withholding_taxes(dividends, rules)
     dividends = add_gross_income(dividends)
 
-    reversed_rows = _domestic_tax_reversal_rows(dividends, standalone_taxes)
-    if reversed_rows:
-        net_tax = [
-            pl.when(pl.col("_row").is_in(reversed_rows)).then(0).otherwise(pl.col(column)).alias(column)
-            for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
-        ]
-        if any(row < dividends.height for row in reversed_rows):
-            dividends = dividends.with_row_index("_row")
-            dividend_tax_summary = dividend_tax_summary.with_domestic_amounts(
-                dividends.filter(~pl.col("_row").is_in(reversed_rows)), embedded=True
-            )
-            dividends = dividends.with_columns(net_tax).drop("_row")
-        standalone_taxes = standalone_taxes.with_row_index("_row", offset=dividends.height)
-        standalone_tax_summary = standalone_tax_summary.with_domestic_amounts(
-            standalone_taxes.filter(~pl.col("_row").is_in(reversed_rows)), embedded=False
-        )
-        standalone_taxes = standalone_taxes.with_columns(net_tax).drop("_row")
-
-    return (
-        _summarize_dividends(dividends, standalone_taxes, dividend_tax_summary, rules),
-        standalone_taxes,
-        standalone_tax_summary,
+    embedded_rows, standalone_rows = _domestic_tax_reversal_rows(dividends, standalone_taxes)
+    dividends, dividend_tax_summary = _apply_reversals(dividends, dividend_tax_summary, embedded_rows, embedded=True)
+    standalone_taxes, standalone_tax_summary = _apply_reversals(
+        standalone_taxes, standalone_tax_summary, standalone_rows, embedded=False
     )
+    tagged = _assign_domestic_tax(tag_dividend_forms(dividends, rules), standalone_taxes)
+    return _summarize_dividends(tagged, dividend_tax_summary), standalone_taxes, standalone_tax_summary
 
 
-def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFrame) -> list[int]:
+def _apply_reversals(
+    frame: pl.DataFrame, summary: WithholdingTaxSummary, rows: list[int], *, embedded: bool
+) -> tuple[pl.DataFrame, WithholdingTaxSummary]:
+    if not rows:
+        return frame, summary
+    reversed_tax = pl.int_range(pl.len()).is_in(rows)
+    summary = summary.with_domestic_amounts(frame.filter(~reversed_tax), embedded=embedded)
+    return frame.with_columns(
+        pl.when(reversed_tax).then(0).otherwise(pl.col(column)).alias(column)
+        for column in (columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR, columns.SOLIDARITY_SURCHARGE_EUR)
+    ), summary
+
+
+class _Charge(NamedTuple):
+    day: date
+    row: int
+    embedded: bool
+
+
+def _domestic_tax_reversal_rows(dividends: pl.DataFrame, standalone: pl.DataFrame) -> tuple[list[int], list[int]]:
     if standalone.is_empty() or columns.ISIN not in standalone.columns:
-        return []
+        return [], []
 
     booking_columns = columns.ISIN, columns.CURRENCY, columns.DATE
     domestic = pl.col(columns.TAX_TREATMENT) == "domestic"
     bookings = (
-        standalone.with_row_index("_row", offset=dividends.height)
+        standalone.with_row_index("_row")
         .filter(domestic)
-        .select("_row", *booking_columns, columns.NET_AMOUNT)
+        .select("_row", *booking_columns, columns.NET_AMOUNT, pl.lit(False).alias("_embedded"))
     )
     if bookings.filter(pl.col(columns.NET_AMOUNT) > 0).is_empty():
-        return []
+        return [], []
 
     if columns.WITHHOLDING_TAX in dividends.columns:
         embedded = (
             dividends.with_row_index("_row")
             .filter(domestic & (pl.col(columns.WITHHOLDING_TAX) < 0))
-            .select("_row", *booking_columns, pl.col(columns.WITHHOLDING_TAX).alias(columns.NET_AMOUNT))
+            .select(
+                "_row",
+                *booking_columns,
+                pl.col(columns.WITHHOLDING_TAX).alias(columns.NET_AMOUNT),
+                pl.lit(True).alias("_embedded"),
+            )
         )
         bookings = pl.concat([bookings, embedded], how="vertical_relaxed")
 
-    charges: dict[tuple[str, str], dict[Decimal, list[tuple[date, int]]]] = defaultdict(lambda: defaultdict(list))
-    refunds: dict[tuple[str, str], list[tuple[date, int, Decimal]]] = defaultdict(list)
-    reversed_rows: list[int] = []
-    # Pair equal amounts in their booking currency before using either EUR tax amount.
+    embedded_rows: list[int] = []
+    standalone_rows: list[int] = []
+    # Match in booking currency before conversion at potentially different daily rates.
     bookings = bookings.sort(columns.DATE, columns.NET_AMOUNT).with_columns(pl.col(columns.DATE).dt.date())
-    for row, isin, currency, day, amount in bookings.iter_rows():
+    for (isin, _), group in bookings.group_by(columns.ISIN, columns.CURRENCY):
         if not isin:
             continue
-        security = (isin, currency)
-        security_charges = charges[security]
-        candidates = security_charges[abs(amount)]
-        if amount < 0:
-            candidates.append((day, row))
-        elif candidates and (candidates[-1][0] == day or candidates[0][0] == candidates[-1][0]):
-            charge_day = candidates[-1][0]
-            same_day_rows = [charge_row for booked_day, charge_row in candidates if booked_day == charge_day]
-            # Same-day standalone charges share the same FX rate and dividend candidates.
-            if len(same_day_rows) > 1 and min(same_day_rows) < dividends.height:
+        charges: dict[Decimal, list[_Charge]] = defaultdict(list)
+        credits: list[tuple[date, int, Decimal]] = []
+        for row, _, _, day, amount, embedded_tax in group.iter_rows():
+            if amount < 0:
+                charges[-amount].append(_Charge(day, row, embedded_tax))
                 continue
-            _, charge_row = candidates.pop()
-            reversed_rows.extend((row, charge_row))
-        elif amount > 0:
-            credits = refunds[security]
-            credits.append((day, row, amount))
-            # A split refund must match exactly one charge that precedes its installments.
-            matches = [
-                (charge, charge_day, charge_row)
-                for charge, charge_rows in security_charges.items()
-                for charge_day, charge_row in charge_rows
-                if sum(credit for credit_day, _, credit in credits if credit_day >= charge_day) == charge
-            ]
-            if len(matches) == 1:
-                charge, charge_day, charge_row = matches[0]
-                security_charges[charge].remove((charge_day, charge_row))
-                reversed_rows.extend(
-                    [charge_row, *(credit_row for credit_day, credit_row, _ in credits if credit_day >= charge_day)]
-                )
-                refunds[security] = [credit for credit in credits if credit[0] < charge_day]
-    return reversed_rows
+            if not amount:
+                continue
+            candidates = charges.get(amount)
+            if candidates and (candidates[-1].day == day or candidates[0].day == candidates[-1].day):
+                same_day = [c for c in candidates if c.day == candidates[-1].day]
+                # Only standalone charges on the same day are interchangeable.
+                if len(same_day) > 1 and any(c.embedded for c in same_day):
+                    continue
+                charge = candidates.pop()
+                standalone_rows.append(row)
+            else:
+                credits.append((day, row, amount))
+                matches = [
+                    (value, candidate)
+                    for value, pending in charges.items()
+                    for candidate in pending
+                    if sum(credit for booked, _, credit in credits if booked >= candidate.day) == value
+                ]
+                if len(matches) != 1:
+                    continue
+                value, charge = matches[0]
+                charges[value].remove(charge)
+                standalone_rows.extend(index for booked, index, _ in credits if booked >= charge.day)
+                credits = [credit for credit in credits if credit[0] < charge.day]
+            (embedded_rows if charge.embedded else standalone_rows).append(charge.row)
+    return embedded_rows, standalone_rows
 
 
-def _summarize_dividends(
-    dividends: pl.DataFrame, standalone_taxes: pl.DataFrame, tax_summary: WithholdingTaxSummary, rules: SecurityTaxRules
-) -> DividendSummary:
-    tagged = tag_dividend_forms(dividends, rules)
+def _possible_reversal(tagged: pl.DataFrame, standalone_taxes: pl.DataFrame) -> pl.Expr:
+    if columns.WITHHOLDING_TAX not in tagged.columns:
+        return pl.lit(False)
+    date = pl.col(columns.DATE).dt.date()
+    tax = pl.col(columns.WITHHOLDING_TAX)
+    refund = pl.col(columns.NET_AMOUNT)
+    security = [columns.ISIN, columns.CURRENCY]
+    refunds = standalone_taxes.filter(pl.col(columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR) < 0).select(
+        columns.ISIN, columns.CURRENCY, date.alias("_refund_date"), refund
+    )
+    # Even assigning every eligible refund to one dividend may leave part of its withholding intact.
+    candidates = (
+        tagged.with_row_index("_row")
+        .filter(has_embedded_domestic_tax(tagged) & (tax < 0))
+        .select("_row", columns.ISIN, columns.CURRENCY, date, tax)
+        .join(refunds, on=security)
+        .filter(pl.col("_refund_date") >= pl.col(columns.DATE))
+        .group_by("_row")
+        .agg(refund.sum(), tax.first())
+        .filter(refund >= -tax)["_row"]
+    )
+    return pl.int_range(pl.len(), dtype=pl.get_index_type()).is_in(candidates.implode())
+
+
+def _assign_domestic_tax(tagged: pl.DataFrame, standalone_taxes: pl.DataFrame) -> pl.DataFrame:
     form = pl.col(columns.FORM)
     capital_gains_tax = pl.col(columns.DOMESTIC_CAPITAL_GAINS_TAX_EUR)
     has_domestic_tax = has_embedded_domestic_tax(tagged)
@@ -155,34 +185,20 @@ def _summarize_dividends(
         ambiguous_charge = isin.is_in(unassigned_charges[columns.ISIN].implode()) | (
             has_charge & (pl.len().over(isin, date) > 1)
         )
-        possible_reversal = pl.lit(False)
-        if columns.WITHHOLDING_TAX in tagged.columns:
-            tax = pl.col(columns.WITHHOLDING_TAX)
-            refund = pl.col(columns.NET_AMOUNT)
-            security = [columns.ISIN, columns.CURRENCY]
-            refunds = standalone_taxes.filter(capital_gains_tax < 0).select(
-                isin, columns.CURRENCY, date.alias("_refund_date"), refund
-            )
-            # Even assigning every eligible refund to one dividend may leave part of its withholding intact.
-            candidates = (
-                tagged.with_row_index("_row")
-                .filter(has_domestic_tax & (tax < 0))
-                .select("_row", isin, columns.CURRENCY, date, tax)
-                .join(refunds, on=security)
-                .filter(pl.col("_refund_date") >= pl.col(columns.DATE))
-                .group_by("_row")
-                .agg(refund.sum(), tax.first())
-                .filter(refund >= -tax)["_row"]
-            )
-            possible_reversal = pl.int_range(pl.len(), dtype=pl.get_index_type()).is_in(candidates.implode())
-        unresolved = possible_reversal | (
+        unresolved = _possible_reversal(tagged, standalone_taxes) | (
             (isin.is_in(credits[columns.ISIN].implode()) | ambiguous_charge) & ~has_domestic_tax
         )
         has_domestic_tax |= has_charge & ~unresolved
 
     fund_type = pl.col(columns.FUND_TYPE)
     unresolved |= has_domestic_tax & (form == FUND_FORM) & fund_type.is_null()
-    has_domestic_tax &= ~unresolved
+    return tagged.with_columns(_taxed=has_domestic_tax & ~unresolved, _unresolved=unresolved)
+
+
+def _summarize_dividends(tagged: pl.DataFrame, tax_summary: WithholdingTaxSummary) -> DividendSummary:
+    form = pl.col(columns.FORM)
+    has_domestic_tax = pl.col("_taxed")
+    unresolved = pl.col("_unresolved")
 
     domestic_shares = tagged.filter(form == DOMESTIC_SHARE_FORM)
     foreign_shares = tagged.filter((form == FOREIGN_SHARE_FORM) & ~has_domestic_tax & ~unresolved)
@@ -209,7 +225,7 @@ def _summarize_dividends(
             .then(pl.lit("Anlage KAP mit inländischem Steuerabzug"))
             .otherwise(form)
             .alias(columns.FORM)
-        ),
+        ).drop("_taxed", "_unresolved"),
         total_domestic_shares=_gross_total(domestic_shares),
         total_domestic_shares_with_tax=_gross_total(domestic_shares.filter(has_domestic_tax)),
         total_domestic_shares_unresolved=_gross_total(domestic_shares.filter(unresolved)),

@@ -8,13 +8,14 @@ import pytest
 from taxes import columns
 from taxes.currency_conversion import convert_to_eur
 from taxes.reporting import format_amount
-from taxes.withholding_tax import load_security_tax_rules
+from taxes.tax_rules import SecurityTaxRule, SecurityTaxRules, load_security_tax_rules
 from taxes.withholding_tax import (
-    SecurityTaxRule,
-    SecurityTaxRules,
+    DOMESTIC_SHARE_FORM,
+    FOREIGN_SHARE_FORM,
+    FUND_FORM,
     classify_embedded_withholding_taxes,
+    tag_dividend_forms,
 )
-from taxes.withholding_tax import DOMESTIC_SHARE_FORM, FOREIGN_SHARE_FORM, FUND_FORM, tag_dividend_forms
 from tests.fakes import FakeFXRateFetcher
 
 

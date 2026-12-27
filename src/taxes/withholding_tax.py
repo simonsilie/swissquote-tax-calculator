@@ -10,12 +10,7 @@ import polars as pl
 from taxes import columns
 from taxes.currency_conversion import FX_RATE
 from taxes.money import AMOUNT_DTYPE, ZERO, Amount
-from taxes.tax_rules import (
-    TEILFREISTELLUNG_RATES as TEILFREISTELLUNG_RATES,
-    SecurityTaxRule as SecurityTaxRule,
-    SecurityTaxRules,
-    load_security_tax_rules as load_security_tax_rules,
-)
+from taxes.tax_rules import SecurityTaxRules
 
 CAPITAL_GAINS_TAX_WITH_SOLIDARITY_MULTIPLIER = Decimal("1.055")
 
