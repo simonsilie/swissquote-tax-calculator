@@ -120,8 +120,8 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 14.29 EUR" in result.stdout
-    assert "Davon Quellensteuer auf Dividenden: 14.29 EUR" in result.stdout
+    assert "Anlage KAP (Zeile 41 - Anrechenbare ausländische Quellensteuer): 14.29 EUR" in result.stdout
+    assert "Anrechenbare Quellensteuer auf Dividenden: 14.29 EUR" in result.stdout
 
 
 def test_dividend_income_is_reported_gross_of_withholding_tax() -> None:
@@ -143,7 +143,7 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Anlage KAP (Ausländische Dividenden): 95.24 EUR" in result.stdout
+    assert "Ausländische Dividenden: 95.24 EUR" in result.stdout
 
 
 @pytest.mark.parametrize(("year", "untaxed_line", "tax_line"), [(2025, 18, 37), (2026, 15, 39)])
@@ -168,7 +168,7 @@ max_creditable_rate = 0.0
 
     assert result.returncode == 0, result.stderr
     assert "Zeile 7 - Kapitalerträge mit inländischem Steuerabzug): 100.00 EUR" in result.stdout
-    assert f"Zeile {tax_line} - Kapitalertragsteuer: 25.00 EUR" in result.stdout
+    assert f"Zeile {tax_line} - Kapitalertragsteuer): 25.00 EUR" in result.stdout
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 100.00 EUR |" in report
     assert (
@@ -208,7 +208,7 @@ def test_ambiguous_domestic_withholding_is_reported_as_unresolved(tmp_path: Path
     result = run_cli(csv_content, ["--output", str(tmp_path), "--no-details"])
 
     assert result.returncode == 0, result.stderr
-    assert "Dividenden mit ungeklärter Steuerzuordnung: 130.00 EUR" in result.stdout
+    assert "Dividenden mit ungeklärter Steuerzuordnung): 130.00 EUR" in result.stdout
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     assert "| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | 130.00 EUR |" in report
     assert "| Anlage KAP | 7 |" not in report
@@ -243,8 +243,8 @@ fund_type = "other"
     )
 
     assert result.returncode == 0, result.stderr
-    assert "Anlage KAP-INV (Investmentfonds-/ETF-Ausschüttungen): 125.00 EUR" in result.stdout
-    assert "Anlage KAP (Ausländische Dividenden): 0.00 EUR" in result.stdout
+    assert "Investmentfonds-/ETF-Ausschüttungen: 125.00 EUR" in result.stdout
+    assert "Ausländische Dividenden: 0.00 EUR" in result.stdout
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     assert "| Anlage KAP-INV | — | Fondsart ungeklärt | 100.00 EUR | — | — |" in report
     assert "| Anlage KAP-INV | 8 | Sonstige Investmentfonds | 25.00 EUR | 0% | 25.00 EUR |" in report
@@ -270,8 +270,8 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Ausländische Dividenden): 40.00 EUR" in result.stdout
-    assert "Ausländische Zinsen):   10.00 EUR" in result.stdout
+    assert "Ausländische Dividenden: 40.00 EUR" in result.stdout
+    assert "Ausländische Zinsen: 10.00 EUR" in result.stdout
     assert "Zeile 19 - Ausländische Kapitalerträge): 50.00 EUR" in result.stdout
 
 
@@ -294,8 +294,8 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Zeile 37 - Kapitalertragsteuer: 0.00 EUR" in result.stdout
-    assert "Zeile 38 - Solidaritätszuschlag: 0.00 EUR" in result.stdout
+    assert "Zeile 37 - Kapitalertragsteuer): 0.00 EUR" in result.stdout
+    assert "Zeile 38 - Solidaritätszuschlag): 0.00 EUR" in result.stdout
 
 
 def test_domestic_capital_gains_tax_including_soli_is_reported() -> None:
@@ -317,9 +317,9 @@ max_creditable_rate = 0.0
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "Zeile 37 - Kapitalertragsteuer: 25.00 EUR" in result.stdout
-    assert "Zeile 38 - Solidaritätszuschlag: 1.38 EUR" in result.stdout
-    assert "Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
+    assert "Zeile 37 - Kapitalertragsteuer): 25.00 EUR" in result.stdout
+    assert "Zeile 38 - Solidaritätszuschlag): 1.38 EUR" in result.stdout
+    assert "Anrechenbare ausländische Quellensteuer): 0.00 EUR" in result.stdout
 
 
 def test_separate_withholding_tax_transaction_is_reported(tmp_path: Path) -> None:
@@ -342,7 +342,7 @@ max_creditable_rate = 0.15
     )
 
     assert result.returncode == 0, f"Script failed with stderr: {result.stderr}"
-    assert "3. Anlage KAP (Zeile 41 - Anrechenbare ausländische Steuern): 0.00 EUR" in result.stdout
+    assert "Anlage KAP (Zeile 41 - Anrechenbare ausländische Quellensteuer): 0.00 EUR" in result.stdout
     warning = "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 14.29 EUR"
     assert warning in result.stdout
     markdown = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
@@ -504,7 +504,7 @@ def test_cli_uses_only_verified_lines(year: int, income_prefix: str, tax_prefix:
 
     assert result.returncode == 0, result.stderr
     assert f"Anlage KAP ({income_prefix}Ausländische Kapitalerträge): 90.00 EUR" in result.stdout
-    assert f"Anlage KAP ({tax_prefix}Anrechenbare ausländische Steuern)" in result.stdout
+    assert f"Anlage KAP ({tax_prefix}Anrechenbare ausländische Quellensteuer)" in result.stdout
     if year == 2024:
         assert "Zeile " not in result.stdout
 

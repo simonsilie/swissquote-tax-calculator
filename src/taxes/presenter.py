@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import polars as pl
 
 from taxes import columns
-from taxes.elster_forms import KAP_LINES, line_label
+from taxes.elster_forms import kap_inv_rows, kap_rows, line_label
 from taxes.currency_conversion import sum_eur_amounts
 from taxes.money import Amount
 from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
@@ -48,29 +48,14 @@ class Metric:
 
 
 @dataclass(frozen=True)
-class WithholdingTaxView:
-    """Withholding-tax sections 3 and 4 of the results summary."""
-
-    creditable_metric: Metric
-    country_breakdown: tuple[tuple[str, str], ...]
-    split_metrics: tuple[Metric, ...]
-    excess_note: str | None
-    swiss_refund_note: str | None
-    credit_metrics: tuple[Metric, ...]
-    unclassified_note: str | None
-
-
-@dataclass(frozen=True)
 class ResultsView:
-    """View model for the results summary page."""
-
     tax_year: int
-    dividend_metrics: tuple[Metric, ...]
-    interest_metric: Metric
-    foreign_income_metric: Metric
-    withholding_tax: WithholdingTaxView | None
-    stock_metrics: tuple[Metric, ...]
-    domestic_interest_metric: Metric | None = None
+    kap: tuple[Metric, ...]
+    kap_inv: tuple[Metric, ...]
+    breakdown: tuple[Metric, ...]
+    country_breakdown: tuple[tuple[str, str], ...]
+    notes: tuple[str, ...]
+    unclassified_note: str | None
 
 
 @dataclass(frozen=True)
@@ -90,100 +75,45 @@ class DetailsView:
 
 
 def build_results_view(result: Result, *, round_amount: bool = False) -> ResultsView:
-    """Map a calculation result onto the five summary sections."""
-
     def fmt(value: Amount) -> str:
         return format_amount(value, round_amount)
 
-    kap = KAP_LINES.get(result.tax_year)
-    withholding_tax: WithholdingTaxView | None = None
-    if result.has_withholding_tax_data:
-        summary = result.withholding_tax_summary
-        withholding_tax = WithholdingTaxView(
-            creditable_metric=Metric(
-                line_label(kap.foreign_tax if kap else None, "Anrechenbare ausländische Quellensteuer"),
-                fmt(summary.foreign_creditable),
-            ),
-            country_breakdown=tuple(
-                (country, fmt(amount)) for country, amount in summary.foreign_creditable_by_country
-            ),
-            split_metrics=(
-                Metric("Davon Dividenden", fmt(result.dividends.tax_summary.foreign_creditable)),
-                Metric("Davon Zinsen", fmt(result.interest.tax_summary.foreign_creditable)),
-            ),
-            excess_note=(
-                f"Nicht anrechenbarer Steuerüberhang: {fmt(summary.foreign_excess)}" if summary.foreign_excess else None
-            ),
-            swiss_refund_note=(
-                f"Schweizer Verrechnungssteuer (separat rückforderbar): {fmt(summary.swiss_refundable)}"
-                if summary.swiss_refundable
-                else None
-            ),
-            credit_metrics=(
-                Metric(
-                    line_label(kap.capital_gains_tax if kap else None, "Kapitalertragsteuer"),
-                    fmt(summary.domestic_capital_gains_tax),
-                ),
-                Metric(
-                    line_label(kap.solidarity_surcharge if kap else None, "Soli"),
-                    fmt(summary.domestic_solidarity_surcharge),
-                ),
-                Metric("Summe dt. KapSt + Soli", fmt(summary.domestic)),
-            ),
-            unclassified_note=format_unclassified_withholding_tax_warning(summary.unclassified, round_amount),
-        )
-
-    dividend_metrics = [
-        Metric(
-            line_label(kap.domestic_income if kap else None, "Inländisch ohne Steuerabzug"),
-            fmt(result.dividends.total_domestic_shares_without_tax),
-        ),
+    dividends = result.dividends
+    interest = result.interest
+    breakdown = [
+        Metric("Ausländische Dividenden", fmt(dividends.total_foreign_shares)),
+        Metric("Ausländische Zinsen", fmt(interest.income_without_domestic_tax)),
+        Metric("Realisierte Gewinne/Verluste aus Aktienverkäufen", fmt(result.stock_sales.total)),
+        Metric("Investmentfonds-/ETF-Ausschüttungen", fmt(dividends.total_funds)),
     ]
-    if result.dividends.income_with_domestic_tax:
-        dividend_metrics.append(
-            Metric(
-                line_label(kap.income_with_domestic_tax if kap else None, "Mit inländischem Steuerabzug"),
-                fmt(result.dividends.income_with_domestic_tax),
-            ),
+    if dividends.income_with_domestic_tax:
+        breakdown.append(Metric("Dividenden mit inländischem Steuerabzug", fmt(dividends.income_with_domestic_tax)))
+    if interest.income_with_domestic_tax:
+        breakdown.append(Metric("Zinsen mit inländischem Steuerabzug", fmt(interest.income_with_domestic_tax)))
+
+    tax = result.withholding_tax_summary
+    notes = []
+    if result.has_withholding_tax_data:
+        breakdown.extend(
+            (
+                Metric("Anrechenbare Quellensteuer auf Dividenden", fmt(dividends.tax_summary.foreign_creditable)),
+                Metric("Anrechenbare Quellensteuer auf Zinsen", fmt(interest.tax_summary.foreign_creditable)),
+                Metric("Summe deutsche Kapitalertragsteuer einschließlich Soli", fmt(tax.domestic)),
+            )
         )
-    if result.dividends.income_with_unresolved_tax:
-        dividend_metrics.append(
-            Metric(
-                "Dividenden mit ungeklärter Steuerzuordnung",
-                fmt(result.dividends.income_with_unresolved_tax),
-            ),
-        )
-    dividend_metrics.extend(
-        [
-            Metric("Ausländische Dividenden", fmt(result.dividends.total_foreign_shares)),
-            Metric("Anlage KAP-INV - Fonds/ETFs", fmt(result.dividends.total_funds)),
-        ]
-    )
+        if tax.foreign_excess:
+            notes.append(f"Nicht anrechenbarer Steuerüberhang: {fmt(tax.foreign_excess)}")
+        if tax.swiss_refundable:
+            notes.append(f"Schweizer Verrechnungssteuer (separat über eF85 rückforderbar): {fmt(tax.swiss_refundable)}")
 
     return ResultsView(
         tax_year=result.tax_year,
-        dividend_metrics=tuple(dividend_metrics),
-        interest_metric=Metric("Ausländische Zinsen", fmt(result.interest.income_without_domestic_tax)),
-        domestic_interest_metric=(
-            Metric(
-                line_label(kap.income_with_domestic_tax if kap else None, "Zinsen mit inländischem Steuerabzug"),
-                fmt(result.interest.income_with_domestic_tax),
-            )
-            if result.interest.income_with_domestic_tax
-            else None
-        ),
-        foreign_income_metric=Metric(
-            line_label(kap.foreign_income if kap else None, "Ausländische Kapitalerträge"),
-            fmt(result.foreign_capital_income),
-        ),
-        withholding_tax=withholding_tax,
-        stock_metrics=(
-            Metric(line_label(kap.stock_gains if kap else None, "Aktiengewinne"), fmt(result.stock_sales.gains)),
-            Metric(
-                line_label(kap.stock_losses if kap else None, "Aktienverluste"), fmt(abs(result.stock_sales.losses))
-            ),
-            Metric("Summe", fmt(result.stock_sales.total)),
-        ),
+        kap=tuple(Metric(line_label(line, label), fmt(amount)) for line, label, amount in kap_rows(result)),
+        kap_inv=tuple(Metric(line_label(line, label), fmt(fund.gross)) for line, label, fund in kap_inv_rows(result)),
+        breakdown=tuple(breakdown),
+        country_breakdown=tuple((country, fmt(amount)) for country, amount in tax.foreign_creditable_by_country),
+        notes=tuple(notes),
+        unclassified_note=format_unclassified_withholding_tax_warning(tax.unclassified, round_amount),
     )
 
 

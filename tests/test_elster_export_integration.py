@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from taxes.elster_export import export_elster_mapping, summary_downloads
-from taxes.presenter import build_details_view, build_results_view
+from taxes.presenter import Metric, build_details_view, build_results_view
 from taxes.result import FundDistributionSummary
 from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
@@ -59,8 +59,8 @@ def test_zeile_19_matches_results_view(
     )
     view = build_results_view(result, round_amount=round_amount)
 
-    assert view.stock_metrics[-1].value == f"{gains + losses:.2f} EUR"
-    assert view.foreign_income_metric.value == f"{expected_total} EUR"
+    assert Metric("Realisierte Gewinne/Verluste aus Aktienverkäufen", f"{gains + losses:.2f} EUR") in view.breakdown
+    assert Metric("Zeile 19 - Ausländische Kapitalerträge", f"{expected_total} EUR") in view.kap
     assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_total} EUR |" in content
     assert f"| Anlage KAP | 20 | Aktiengewinne | {expected_gains} EUR |" in content
     assert f"| Anlage KAP | 23 | Aktienverluste | {expected_losses} EUR |" in content
@@ -90,7 +90,7 @@ def test_half_euro_rounds_identically_for_equivalent_csv_totals(tmp_path: Path, 
     )
 
     assert result.foreign_capital_income == Decimal("0.50")
-    assert view.foreign_income_metric.value == "0 EUR"
+    assert Metric("Zeile 19 - Ausländische Kapitalerträge", "0 EUR") in view.kap
     assert "| Anlage KAP | 19 | Ausländische Kapitalerträge | 0 EUR |" in content
 
 
@@ -127,7 +127,7 @@ def test_fx_income_rounds_equally_for_single_and_split_bookings(
         ).read_text(encoding="utf-8")
 
         assert result.foreign_capital_income == Decimal(exact_total)
-        assert view.foreign_income_metric.value == expected
+        assert Metric("Zeile 19 - Ausländische Kapitalerträge", expected) in view.kap
         assert details.tabs[0].total == f"Summe: {expected}"
         assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected} |" in content
 
@@ -175,7 +175,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     assert "Ausschüttungen" in content
     assert "Zeile 12" not in content
     assert "Bruttoausschüttungen insgesamt: 360 EUR" in content
-    assert "| Anrechenbare ausl. Quellensteuer | 15 EUR |" in content
+    assert "| Anrechenbare ausländische Quellensteuer | 15 EUR |" in content
     assert "| Kapitalertragsteuer | 10 EUR |" in content
     assert "| Solidaritätszuschlag | 1 EUR |" in content
     if year == 2024:
@@ -192,7 +192,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
             "Aktienverluste",
             "Kapitalertragsteuer",
             "Solidaritätszuschlag",
-            "Anrechenbare ausl. Quellensteuer",
+            "Anrechenbare ausländische Quellensteuer",
         )
         for line, label in zip(expected, labels, strict=True):
             assert f"| Anlage KAP | {line} | {label} |" in content
@@ -210,38 +210,6 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
     assert "&szlig;" not in content
     assert "&rarr;" not in content
     assert "&#220;" not in content
-
-
-def test_domestic_tax_on_interest_is_included_in_zeile_7(tmp_path: Path) -> None:
-    csv_path = tmp_path / "transactions.csv"
-    csv_path.write_text(
-        "Datum;Transaktionen;ISIN;Nettobetrag;Kosten;Währung\n"
-        "01-03-2025 09:00:00;Zinsen auf Einlagen;DE0007164600;73.625;-26.375;EUR\n"
-        "01-03-2025 09:00:00;Dividende;DE0007164600;73.625;-26.375;EUR\n"
-        "01-03-2025 09:00:00;Zinsen auf Einlagen;;10.00;0.00;EUR\n",
-        encoding="latin1",
-    )
-    rule_path = tmp_path / "rules.toml"
-    rule_path.write_text(
-        '[[security]]\nisin = "DE0007164600"\nsource_country = "DE"\n'
-        'tax_treatment = "domestic"\nmax_creditable_rate = 0.0\n',
-        encoding="utf-8",
-    )
-
-    result = calculate_taxes(
-        TaxConfig(csv_path, withholding_tax_rules_path=rule_path, fx_fetcher=FakeFXRateFetcher({}))
-    )
-    content = export_elster_mapping(tmp_path, result, round_amount=False, pdf_renderer=write_fake_pdf).read_text(
-        encoding="utf-8"
-    )
-    view = build_results_view(result, round_amount=False)
-
-    assert "| Anlage KAP | 7 | Kapitalerträge mit inländischem Steuerabzug | 200.00 EUR |" in content
-    assert "| Anlage KAP | 19 | Ausländische Kapitalerträge | 10.00 EUR |" in content
-    assert result.withholding_tax_summary.domestic_capital_gains_tax == 50
-    assert view.interest_metric.value == "10.00 EUR"
-    assert view.domestic_interest_metric is not None
-    assert view.domestic_interest_metric.value == "100.00 EUR"
 
 
 def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:

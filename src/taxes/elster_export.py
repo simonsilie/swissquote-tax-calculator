@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import markdown
 from loguru import logger
 
-from taxes.elster_forms import KAP_INV_DISTRIBUTIONS, KAP_LINES
+from taxes.elster_forms import KAP_LINES, kap_inv_rows, kap_rows
 from taxes.money import Amount
 from taxes.reporting import format_amount, format_unclassified_withholding_tax_warning
 
@@ -43,42 +43,8 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
             "|----------|-------|-------------|--------|",
         ]
     )
-    if result.income_with_domestic_tax:
-        line = kap.income_with_domestic_tax if kap else "—"
-        amount = fmt(result.income_with_domestic_tax)
-        lines.append(f"| Anlage KAP | {line} | Kapitalerträge mit inländischem Steuerabzug | {amount} |")
-
-    entries = (
-        (
-            kap.domestic_income if kap else None,
-            "Inländische Kapitalerträge ohne inländischen Steuerabzug",
-            dividends.total_domestic_shares_without_tax,
-        ),
-        (kap.foreign_income if kap else None, "Ausländische Kapitalerträge", result.foreign_capital_income),
-        (kap.stock_gains if kap else None, "Aktiengewinne", stock_gains),
-        (kap.stock_losses if kap else None, "Aktienverluste", stock_losses),
-        (
-            kap.capital_gains_tax if kap else None,
-            "Kapitalertragsteuer",
-            withholding_tax_summary.domestic_capital_gains_tax,
-        ),
-        (
-            kap.solidarity_surcharge if kap else None,
-            "Solidaritätszuschlag",
-            withholding_tax_summary.domestic_solidarity_surcharge,
-        ),
-        (
-            kap.foreign_tax if kap else None,
-            "Anrechenbare ausl. Quellensteuer",
-            withholding_tax_summary.foreign_creditable,
-        ),
-    )
-    for line, label, amount in entries:
+    for line, label, amount in kap_rows(result):
         lines.append(f"| Anlage KAP | {line or '—'} | {label} | {fmt(amount)} |")
-
-    if dividends.income_with_unresolved_tax:
-        amount = fmt(dividends.income_with_unresolved_tax)
-        lines.append(f"| Anlage KAP | — | Dividenden mit ungeklärter Steuerzuordnung | {amount} |")
 
     lines.extend(
         [
@@ -119,20 +85,14 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
                 "|----------|-------|----------|-------------------|-----------------|-----------------|",
             ]
         )
-        for fund_type, (line, label) in KAP_INV_DISTRIBUTIONS.items():
-            distribution = dividends.fund_distributions.get(fund_type)
-            if (
-                distribution is not None
-                and distribution.exemption_rate is not None
-                and (taxable := distribution.taxable) is not None
-            ):
-                lines.append(
-                    f"| Anlage KAP-INV | {line if kap else '—'} | {label} | {fmt(distribution.gross)} |"
-                    f" {distribution.exemption_rate:.0%} | {fmt(taxable)} |"
-                )
-        if None in dividends.fund_distributions:
-            gross = fmt(dividends.fund_distributions[None].gross)
-            lines.append(f"| Anlage KAP-INV | — | Fondsart ungeklärt | {gross} | — | — |")
+        for line, label, distribution in kap_inv_rows(result):
+            rate = distribution.exemption_rate
+            exemption = f"{rate:.0%}" if rate is not None else "—"
+            taxable = distribution.taxable
+            lines.append(
+                f"| Anlage KAP-INV | {line or '—'} | {label} | {fmt(distribution.gross)} |"
+                f" {exemption} | {fmt(taxable) if taxable is not None else '—'} |"
+            )
         lines.append("")
 
     lines.extend(["## Rückforderung Schweizer Verrechnungssteuer (Nicht-ELSTER)", ""])

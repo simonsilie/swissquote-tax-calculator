@@ -1,3 +1,4 @@
+from itertools import batched
 import subprocess
 import tempfile
 from hashlib import sha256
@@ -10,7 +11,6 @@ from taxes.presenter import (
     DetailsView,
     Metric,
     ResultsView,
-    WithholdingTaxView,
     build_details_view,
     build_results_view,
 )
@@ -25,43 +25,25 @@ def _metric_row(metrics: tuple[Metric, ...]) -> None:
             st.metric(metric.label, metric.value)
 
 
-def _display_withholding_tax(view: WithholdingTaxView) -> None:
-    st.subheader("3. Anlage KAP - Anrechenbare ausländische Quellensteuer")
-    _metric_row((view.creditable_metric,))
+def _display_results(view: ResultsView) -> None:
+    for title, metrics in (
+        ("Anlage KAP", view.kap),
+        ("Anlage KAP-INV – Ausschüttungen vor Teilfreistellung", view.kap_inv),
+        ("Aufschlüsselung", view.breakdown),
+    ):
+        if metrics:
+            st.subheader(title)
+            for row in batched(metrics, 3, strict=False):
+                _metric_row(row)
     if view.country_breakdown:
         st.dataframe(
-            [{"Land": country, "Betrag": amount} for country, amount in view.country_breakdown],
+            [{"Land": country, "Anrechenbare Quellensteuer": amount} for country, amount in view.country_breakdown],
             width="stretch",
         )
-    _metric_row(view.split_metrics)
-    if view.excess_note:
-        st.info(view.excess_note)
-    if view.swiss_refund_note:
-        st.info(view.swiss_refund_note)
-
-    st.subheader("4. Anlage KAP - Steueranrechnung")
-    _metric_row(view.credit_metrics)
+    for note in view.notes:
+        st.info(note)
     if view.unclassified_note:
         st.warning(view.unclassified_note)
-
-
-def _display_results(view: ResultsView) -> None:
-    st.subheader("1. Dividenden und Fondsausschüttungen")
-    _metric_row(view.dividend_metrics)
-
-    st.subheader("2. Anlage KAP - Zinsen")
-    interest_metrics = (view.interest_metric,)
-    if view.domestic_interest_metric is not None:
-        interest_metrics += (view.domestic_interest_metric,)
-    _metric_row(interest_metrics)
-
-    if view.withholding_tax is not None:
-        _display_withholding_tax(view.withholding_tax)
-
-    st.subheader("5. Realisierte Gewinne/Verluste aus Aktienverkäufen (FIFO)")
-    _metric_row(view.stock_metrics)
-    st.subheader("Anlage KAP - Ausländische Kapitalerträge insgesamt")
-    _metric_row((view.foreign_income_metric,))
 
 
 def _display_details(view: DetailsView) -> None:
