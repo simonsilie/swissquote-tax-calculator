@@ -3,7 +3,6 @@
 from copy import deepcopy
 from datetime import date
 from io import BytesIO
-from pathlib import Path
 
 from taxes.fx_rates import API_REQUEST_TIMEOUT_SECONDS
 
@@ -54,6 +53,5 @@ class FakeFXRateFetcher:
         return 1.0 if currency == "EUR" else self.rates[currency]
 
 
-def write_fake_pdf(html_content: str, pdf_path: Path) -> None:
-    """Stand in for the native renderer while exercising the export's file output."""
-    pdf_path.write_bytes(b"%PDF-FAKE\n" + html_content.encode("utf-8"))
+def render_fake_pdf(html_content: str) -> bytes:
+    return b"%PDF-FAKE\n" + html_content.encode("utf-8")

@@ -363,6 +363,10 @@ def test_details_csv_includes_embedded_and_separate_withholding_tax(tmp_path: Pa
     report = (tmp_path / "tax_summary_elster.md").read_text(encoding="utf-8")
     assert "Ungeklärte Kosten oder Quellensteuer (fehlende ISIN-Regel oder fehlender Bruttobetrag): 22.00 EUR" in report
     details = pl.read_csv(tmp_path / "details.csv", separator=";")
+    assert {"Formular", "Fundart", "Quellenstaat", "Steuerbehandlung"} <= set(details.columns)
+    assert {"source_country", "tax_treatment", "max_creditable_rate", "instrument", "fund_type", "_fx_rate"}.isdisjoint(
+        details.columns
+    )
     assert details.select("Kategorie", "Nettobetrag", "Kosten", "Nicht_klassifizierte_Steuer_EUR").rows() == [
         ("Dividende", 90.0, -10.0, 10.0),
         ("Quellensteuer", -12.0, None, 12.0),

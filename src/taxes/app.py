@@ -1,14 +1,12 @@
 from itertools import batched
 import subprocess
-import tempfile
 from hashlib import sha256
-from pathlib import Path
 
 import streamlit as st
 
-from taxes.elster_export import summary_downloads
+from taxes.elster_export import build_elster_report
 from taxes.presenter import (
-    DetailsView,
+    DetailSection,
     Metric,
     ResultsView,
     build_details_view,
@@ -46,9 +44,9 @@ def _display_results(view: ResultsView) -> None:
         st.warning(view.unclassified_note)
 
 
-def _display_details(view: DetailsView) -> None:
-    tabs = st.tabs([tab.title for tab in view.tabs])
-    for tab, detail in zip(tabs, view.tabs, strict=True):
+def _display_details(details: tuple[DetailSection, ...]) -> None:
+    tabs = st.tabs([tab.title for tab in details])
+    for tab, detail in zip(tabs, details, strict=True):
         with tab:
             if detail.transactions.is_empty():
                 st.info("Keine Einträge")
@@ -59,7 +57,7 @@ def _display_details(view: DetailsView) -> None:
 
 
 def _show_downloads(result: Result, *, round_amount: bool) -> None:
-    markdown_data, pdf_data = summary_downloads(result, round_amount=round_amount)
+    markdown_data, pdf_data = build_elster_report(result, round_amount=round_amount)
     st.download_button(
         label="ELSTER Summary (Markdown) herunterladen",
         data=markdown_data,
@@ -102,10 +100,7 @@ def main() -> None:
         st.session_state.pop("calculation", None)
         with st.spinner("Verarbeite Transaktionen und rufe EZB-Kurse ab..."):
             try:
-                with tempfile.TemporaryDirectory() as directory:
-                    csv_path = Path(directory) / "transactions.csv"
-                    csv_path.write_bytes(csv_content)
-                    result = calculate_taxes(TaxConfig(csv_path, tax_year))
+                result = calculate_taxes(TaxConfig(csv_content, tax_year))
             except ValueError as error:
                 st.error(str(error))
                 return

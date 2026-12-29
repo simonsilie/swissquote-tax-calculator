@@ -4,12 +4,12 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
+import polars as pl
 from loguru import logger
 
-from taxes import columns
-from taxes.elster_export import export_elster_mapping
-from taxes.presenter import DETAIL_COLUMNS, SALE_COLUMNS, build_results_view
-from taxes.reporting import export_details, print_section
+from taxes.elster_export import build_elster_report
+from taxes.presenter import build_details_view, build_results_view
+from taxes.reporting import export_details
 from taxes.result import Result
 from taxes.service import TaxConfig, calculate_taxes
 
@@ -50,32 +50,24 @@ def _print_cli_output(result: Result, *, round_amount: bool) -> None:
 
 
 def _print_cli_details(result: Result, *, round_amount: bool) -> None:
-    rt = result
-    print_section(
-        "Details Dividenden",
-        rt.dividends.transactions,
-        DETAIL_COLUMNS,
-        columns.GROSS_AMOUNT_EUR,
-        round_amount,
-    )
-    print_section("Details Zinsen", rt.interest.transactions, DETAIL_COLUMNS, columns.GROSS_AMOUNT_EUR, round_amount)
-    print_section(
-        "Details separate Quellensteuer-Buchungen",
-        rt.withholding_tax_transactions,
-        DETAIL_COLUMNS,
-        columns.NET_AMOUNT_EUR,
-        round_amount,
-    )
-    print_section(
-        "Details Aktienverkäufe",
-        rt.stock_sales.transactions,
-        SALE_COLUMNS,
-        columns.GAIN_LOSS_EUR,
-        round_amount,
-    )
+    with pl.Config(
+        tbl_rows=-1,
+        tbl_cols=-1,
+        fmt_str_lengths=100,
+        tbl_hide_column_data_types=True,
+        tbl_hide_dtype_separator=True,
+        tbl_hide_dataframe_shape=True,
+    ):
+        for detail in build_details_view(result, round_amount=round_amount):
+            logger.info(f"\n--- Details {detail.title} ---")
+            if detail.transactions.is_empty():
+                logger.info("Keine Einträge")
+            else:
+                logger.info("\n{}", detail.transactions)
+                logger.info(detail.total)
 
 
-def main(*, pdf_renderer: Callable[[str, Path], None] | None = None) -> None:
+def main(*, pdf_renderer: Callable[[str], bytes] | None = None) -> None:
     """Evaluate Swissquote transaction CSV for German tax declarations (Anlage KAP / KAP-INV)."""
     logger.remove()
     logger.add(sys.stdout, format="<level>{level: <8}</level> | {message}", level="INFO")
@@ -92,7 +84,15 @@ def main(*, pdf_renderer: Callable[[str, Path], None] | None = None) -> None:
     if not args.no_details:
         _print_cli_details(result, round_amount=args.round)
 
-    export_elster_mapping(args.output or Path(), result, round_amount=args.round, pdf_renderer=pdf_renderer)
+    markdown, pdf = build_elster_report(result, round_amount=args.round, pdf_renderer=pdf_renderer)
+    output = args.output or Path()
+    output.mkdir(parents=True, exist_ok=True)
+    md_path = output / "tax_summary_elster.md"
+    md_path.write_text(markdown, encoding="utf-8")
+    pdf_path = md_path.with_suffix(".pdf")
+    pdf_path.write_bytes(pdf)
+    logger.info(f"ELSTER mapping exported to {md_path}")
+    logger.info(f"ELSTER mapping PDF exported to {pdf_path}")
     if args.output:
         details_path = args.output / "details.csv"
         export_details(result, details_path)

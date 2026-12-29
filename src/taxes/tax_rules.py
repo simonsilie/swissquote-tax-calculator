@@ -1,11 +1,9 @@
 """Load and resolve tax rules for securities."""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import overload
 
-import polars as pl
 from loguru import logger
 
 
@@ -29,101 +27,20 @@ class SecurityTaxRule:
     fund_type: str | None = None
 
 
-class SecurityTaxRules(dict[str, SecurityTaxRule]):
-    """Tax rules with exact ISIN rules taking precedence over ISIN prefixes."""
+@dataclass
+class SecurityTaxRules:
+    isin_rules: dict[str, SecurityTaxRule] = field(default_factory=dict)
+    country_rules: dict[str, SecurityTaxRule] = field(default_factory=dict)
 
-    def __init__(
-        self,
-        rules: dict[str, SecurityTaxRule] | None = None,
-        country_rules: dict[str, SecurityTaxRule] | None = None,
-    ) -> None:
-        super().__init__(rules or {})
-        self.country_rules = country_rules if country_rules is not None else {}
-
-    @overload
-    def get(self, key: str, default: None = None, /) -> SecurityTaxRule | None: ...
-
-    @overload
-    def get(self, key: str, default: SecurityTaxRule, /) -> SecurityTaxRule: ...
-
-    @overload
-    def get[T](self, key: str, default: T, /) -> SecurityTaxRule | T: ...
-
-    def get(self, key: str, default: object = None, /) -> object:
-        if not key:
-            return default
-        rule = self._resolve_rule(key)
-        if rule is not None:
-            return rule
-        logger.debug(f"ISIN {key} without explicit rule — stays unclassified")
-        return default
-
-    def _resolve_rule(self, isin: str, *, allow_domestic_fallback: bool = True) -> SecurityTaxRule | None:
+    def resolve(self, isin: str | None, *, allow_domestic_fallback: bool = True) -> SecurityTaxRule | None:
         if not isin:
             return None
-        isin_upper = isin.upper()
-        prefix = isin_upper[:2]
-        rule = super().get(isin_upper, self.country_rules.get(prefix))
-        if rule is not None:
-            return rule
-        if allow_domestic_fallback and prefix == "DE":
-            return SecurityTaxRule(source_country="DE", tax_treatment="domestic", max_creditable_rate=0.0)
-        return None
-
-    def get_rules_for_isins(
-        self, isins: pl.Series, isin_col_name: str = "isin", *, allow_domestic_fallback: bool = True
-    ) -> pl.DataFrame:
-        """
-        Vectorized rule lookup for a Polars Series of ISINs.
-
-        Returns a DataFrame with columns:
-        - {isin_col_name}: the original ISIN (same name as input column)
-        - source_country: resolved source country (or None)
-        - tax_treatment: "domestic", "foreign", or None
-        - max_creditable_rate: float (or 0.0 if None)
-        - instrument: "fund" or "share" (or "share" if None)
-        - fund_type: fund type string or None
-        """
-        # Convert to list for processing (small overhead, but avoids complex Polars UDF)
-        isin_list = isins.to_list()
-
-        results = []
-        for isin in isin_list:
-            rule = self._resolve_rule(str(isin) if isin else "", allow_domestic_fallback=allow_domestic_fallback)
-            if rule:
-                results.append(
-                    {
-                        isin_col_name: isin,
-                        "source_country": rule.source_country,
-                        "tax_treatment": rule.tax_treatment,
-                        "max_creditable_rate": rule.max_creditable_rate,
-                        "instrument": rule.instrument,
-                        "fund_type": rule.fund_type,
-                    }
-                )
-            else:
-                results.append(
-                    {
-                        isin_col_name: isin,
-                        "source_country": None,
-                        "tax_treatment": None,
-                        "max_creditable_rate": 0.0,
-                        "instrument": "share",
-                        "fund_type": None,
-                    }
-                )
-
-        return pl.DataFrame(
-            results,
-            schema={
-                isin_col_name: pl.String,
-                "source_country": pl.String,
-                "tax_treatment": pl.String,
-                "max_creditable_rate": pl.Float64,
-                "instrument": pl.String,
-                "fund_type": pl.String,
-            },
-        )
+        isin = isin.upper()
+        prefix = isin[:2]
+        rule = self.isin_rules.get(isin) or self.country_rules.get(prefix)
+        if rule is None and allow_domestic_fallback and prefix == "DE":
+            return SecurityTaxRule("DE", "domestic", 0.0)
+        return rule
 
 
 def _load_tax_rule(entry: dict[str, object], identifier: str) -> SecurityTaxRule:
@@ -183,8 +100,7 @@ def load_security_tax_rules(path: Path | None) -> SecurityTaxRules:
     except tomllib.TOMLDecodeError as error:
         raise ValueError(f"Ungültige TOML-Regeldatei '{path}': {error}") from error
 
-    country_rules: dict[str, SecurityTaxRule] = {}
-    rules = SecurityTaxRules(country_rules=country_rules)
+    rules = SecurityTaxRules()
     country_entries = config.get("country", [])
     for entry in country_entries:
         try:
@@ -194,10 +110,10 @@ def load_security_tax_rules(path: Path | None) -> SecurityTaxRules:
 
         if len(isin_prefix) != 2 or not isin_prefix.isalpha():
             raise ValueError(f"isin_prefix muss aus genau zwei Buchstaben bestehen: {isin_prefix!r}")
-        if isin_prefix in country_rules:
+        if isin_prefix in rules.country_rules:
             raise ValueError(f"ISIN-Präfix {isin_prefix} ist mehrfach in der Regeldatei definiert")
 
-        country_rules[isin_prefix] = _load_tax_rule(entry, f"ISIN-Präfix {isin_prefix}")
+        rules.country_rules[isin_prefix] = _load_tax_rule(entry, f"ISIN-Präfix {isin_prefix}")
 
     security_entries = config.get("security", [])
     for entry in security_entries:
@@ -205,10 +121,10 @@ def load_security_tax_rules(path: Path | None) -> SecurityTaxRules:
             isin = str(entry["isin"]).upper()
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("Jede [[security]]-Regel benötigt isin") from error
-        if isin in rules:
+        if isin in rules.isin_rules:
             raise ValueError(f"ISIN {isin} ist mehrfach in der Regeldatei definiert")
 
-        rules[isin] = _load_tax_rule(entry, f"ISIN {isin}")
+        rules.isin_rules[isin] = _load_tax_rule(entry, f"ISIN {isin}")
 
     if not country_entries and not security_entries:
         logger.warning(f"No withholding tax rules loaded from '{path}'")

@@ -59,19 +59,10 @@ class ResultsView:
 
 
 @dataclass(frozen=True)
-class DetailTab:
-    """One transaction table of the details expander."""
-
+class DetailSection:
     title: str
     transactions: pl.DataFrame
     total: str | None
-
-
-@dataclass(frozen=True)
-class DetailsView:
-    """View model for the transaction details expander."""
-
-    tabs: tuple[DetailTab, ...]
 
 
 def build_results_view(result: Result, *, round_amount: bool = False) -> ResultsView:
@@ -117,52 +108,17 @@ def build_results_view(result: Result, *, round_amount: bool = False) -> Results
     )
 
 
-def _detail_tab(
-    title: str,
-    transactions: pl.DataFrame,
-    columns: tuple[str, ...],
-    sum_col: str | None,
-    round_amount: bool,
-) -> DetailTab:
-    """Slice a transaction frame to the columns the UI can show."""
-    sliced = transactions.select([column for column in columns if column in transactions.columns])
-    total: str | None = None
-    if sum_col is not None and not transactions.is_empty():
-        total = f"Summe: {format_amount(sum_eur_amounts(transactions, sum_col), round_amount)}"
-    return DetailTab(title=title, transactions=sliced, total=total)
-
-
-def build_details_view(result: Result, *, round_amount: bool = False) -> DetailsView:
-    """Map the transaction frames onto the four detail tabs."""
-    return DetailsView(
-        tabs=(
-            _detail_tab(
-                "Dividenden",
-                result.dividends.transactions,
-                DETAIL_COLUMNS,
-                columns.GROSS_AMOUNT_EUR,
-                round_amount,
-            ),
-            _detail_tab(
-                "Zinsen",
-                result.interest.transactions,
-                DETAIL_COLUMNS,
-                columns.GROSS_AMOUNT_EUR,
-                round_amount,
-            ),
-            _detail_tab(
-                "Quellensteuer-Buchungen",
-                result.withholding_tax_transactions,
-                DETAIL_COLUMNS,
-                columns.NET_AMOUNT_EUR,
-                round_amount,
-            ),
-            _detail_tab(
-                "Aktienverkäufe",
-                result.stock_sales.transactions,
-                SALE_COLUMNS,
-                None,
-                round_amount,
-            ),
-        )
-    )
+def build_details_view(result: Result, *, round_amount: bool = False) -> tuple[DetailSection, ...]:
+    sections = []
+    for title, frame, display_columns, amount_column in (
+        ("Dividenden", result.dividends.transactions, DETAIL_COLUMNS, columns.GROSS_AMOUNT_EUR),
+        ("Zinsen", result.interest.transactions, DETAIL_COLUMNS, columns.GROSS_AMOUNT_EUR),
+        ("Quellensteuer-Buchungen", result.withholding_tax_transactions, DETAIL_COLUMNS, columns.NET_AMOUNT_EUR),
+        ("Aktienverkäufe", result.stock_sales.transactions, SALE_COLUMNS, columns.GAIN_LOSS_EUR),
+    ):
+        total = None
+        if not frame.is_empty():
+            total = f"Summe: {format_amount(sum_eur_amounts(frame, amount_column), round_amount)}"
+        visible = frame.select(column for column in display_columns if column in frame)
+        sections.append(DetailSection(title, visible, total))
+    return tuple(sections)
