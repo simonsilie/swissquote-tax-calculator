@@ -6,12 +6,10 @@ from decimal import Decimal, ROUND_HALF_UP
 import polars as pl
 
 from taxes import columns
-from taxes.currency_conversion import convert_to_eur
-from taxes.fx_rates import FXRateFetcher
 from taxes.money import AMOUNT_DTYPE, sum_amounts
 from taxes.result import StockSalesSummary
 from taxes.tax_rules import SecurityTaxRules
-from taxes.transactions import PURCHASE_TYPES, SALE_TYPES
+from taxes.transactions import PURCHASE_TYPES, SALE_TYPES, TRANSACTION_ROW
 
 
 # Precision for share quantities (8 decimal places = 0.00000001 shares)
@@ -53,19 +51,19 @@ def _round_decimal(value: Decimal, precision: Decimal = QUANTITY_PRECISION) -> D
     return value.quantize(precision, rounding=ROUND_HALF_UP)
 
 
-def convert_transactions_and_evaluate_sales(
-    transactions: pl.DataFrame, tax_year: int, rules: SecurityTaxRules, fetcher: FXRateFetcher
-) -> tuple[pl.DataFrame, StockSalesSummary]:
-    """Match FIFO before conversion so only purchases funding this year's sales need historical rates."""
-    transactions = _relevant_transactions(transactions, tax_year, rules)
-    in_tax_year = pl.col(columns.DATE).dt.year() == tax_year
-    transactions = transactions.with_columns(
-        pl.col(column).cast(AMOUNT_DTYPE)
-        for column in (columns.NET_AMOUNT, columns.WITHHOLDING_TAX)
-        if column in transactions.schema and transactions.schema[column] != AMOUNT_DTYPE
-    )
+def prepare_stock_sales(
+    trades: pl.DataFrame, tax_year: int, rules: SecurityTaxRules
+) -> tuple[list[StockSale], set[int]]:
+    year = pl.col(columns.DATE).dt.year()
+    current_sales = trades.filter((year == tax_year) & pl.col(columns.TRANSACTION_TYPE).is_in(SALE_TYPES))
+    _reject_fund_sales(current_sales, rules)
+
+    relevant = year == tax_year
+    if columns.ISIN in trades and not current_sales.is_empty():
+        sold_isins = current_sales[columns.ISIN].unique()
+        relevant |= (year < tax_year) & pl.col(columns.ISIN).is_in(sold_isins.implode())
     try:
-        matched_sales = _match_stock_sales(transactions)
+        matched_sales = _match_stock_sales(trades.filter(relevant))
     except ValueError as error:
         raise ValueError(f"Fehler: {error}") from error
     acquisition_rows = {
@@ -74,30 +72,17 @@ def convert_transactions_and_evaluate_sales(
         if sale.date.year == tax_year
         for allocation in sale.allocations
     }
-    required_rates = in_tax_year | pl.int_range(pl.len()).is_in(list(acquisition_rows))
-    transactions = convert_to_eur(transactions, fetcher, required=required_rates)
-    sales = _value_stock_sales(transactions, matched_sales, tax_year)
+    return matched_sales, acquisition_rows
+
+
+def summarize_stock_sales(trades: pl.DataFrame, matched_sales: list[StockSale], tax_year: int) -> StockSalesSummary:
+    sales = _value_stock_sales(trades, matched_sales, tax_year)
     gain_loss = sales[columns.GAIN_LOSS_EUR]
-    return transactions.filter(in_tax_year), StockSalesSummary(
+    return StockSalesSummary(
         transactions=sales,
         gains=sum_amounts(gain_loss.filter(gain_loss > 0)),
         losses=sum_amounts(gain_loss.filter(gain_loss < 0)),
     )
-
-
-def _relevant_transactions(transactions: pl.DataFrame, tax_year: int, rules: SecurityTaxRules) -> pl.DataFrame:
-    booking_year = pl.col(columns.DATE).dt.year()
-    in_tax_year = booking_year == tax_year
-    sales_in_tax_year = transactions.filter(in_tax_year & pl.col(columns.TRANSACTION_TYPE).is_in(SALE_TYPES))
-    _reject_fund_sales(sales_in_tax_year, rules)
-
-    relevant = in_tax_year
-    if columns.ISIN in transactions.columns and not sales_in_tax_year.is_empty():
-        isin = pl.col(columns.ISIN)
-        sold_isins = sales_in_tax_year[columns.ISIN].unique()
-        trades = pl.col(columns.TRANSACTION_TYPE).is_in(PURCHASE_TYPES + SALE_TYPES)
-        relevant |= (booking_year < tax_year) & trades & isin.is_in(sold_isins.implode())
-    return transactions.filter(relevant)
 
 
 def _reject_fund_sales(sales: pl.DataFrame, rules: SecurityTaxRules) -> None:
@@ -122,10 +107,7 @@ def _reject_fund_sales(sales: pl.DataFrame, rules: SecurityTaxRules) -> None:
 
 
 def _match_stock_sales(dataframe: pl.DataFrame) -> list[StockSale]:
-    security_transactions = dataframe.with_row_index("_fifo_row").filter(
-        pl.col(columns.TRANSACTION_TYPE).is_in(PURCHASE_TYPES + SALE_TYPES)
-    )
-    if security_transactions.is_empty():
+    if dataframe.is_empty():
         return []
 
     required_cols = [columns.ISIN, columns.QUANTITY]
@@ -133,13 +115,11 @@ def _match_stock_sales(dataframe: pl.DataFrame) -> list[StockSale]:
     if missing:
         raise ValueError(f"Fehlende Spalten für die Aktienverkäufe: {missing}")
 
-    if (security_transactions[columns.ISIN].fill_null("") == "").any() or security_transactions[
-        columns.QUANTITY
-    ].is_null().any():
+    if (dataframe[columns.ISIN].fill_null("") == "").any() or dataframe[columns.QUANTITY].is_null().any():
         raise ValueError("Aktienkäufe und -verkäufe benötigen ISIN und Anzahl")
 
-    transactions = security_transactions.sort(columns.DATE, "_fifo_row").select(
-        "_fifo_row", columns.DATE, columns.ISIN, columns.QUANTITY, columns.TRANSACTION_TYPE
+    transactions = dataframe.sort(columns.DATE, TRANSACTION_ROW).select(
+        TRANSACTION_ROW, columns.DATE, columns.ISIN, columns.QUANTITY, columns.TRANSACTION_TYPE
     )
     lots_by_isin: dict[str, deque[tuple[int, bool, Decimal]]] = {}
     sales: list[StockSale] = []
@@ -190,7 +170,7 @@ def _value_stock_sales(dataframe: pl.DataFrame, sales: list[StockSale], tax_year
     if not sales:
         return pl.DataFrame(schema=result_schema)
 
-    net_amounts = dataframe[columns.NET_AMOUNT_EUR]
+    net_amounts = dict(dataframe.select(TRANSACTION_ROW, columns.NET_AMOUNT_EUR).iter_rows())
     remaining_costs: dict[int, Decimal] = {}
     results: list[dict[str, object]] = []
     for sale in sales:
@@ -199,9 +179,9 @@ def _value_stock_sales(dataframe: pl.DataFrame, sales: list[StockSale], tax_year
         for allocation in sale.allocations:
             row = allocation.purchase_row
             if row not in remaining_costs:
-                amount = net_amounts[row]
-                if amount is None and not report_sale:
+                if not report_sale and row not in net_amounts:
                     continue
+                amount = net_amounts[row]
                 remaining_costs[row] = _to_decimal(amount, AMOUNT_PRECISION).copy_negate()
             cost = remaining_costs[row]
             # Subtract the rounded allocation to preserve the lot's total cost across years.

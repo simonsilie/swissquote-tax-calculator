@@ -6,9 +6,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from taxes.elster_export import build_elster_report
+from taxes.elster_export import generate_markdown, render_pdf
 from taxes.presenter import Metric, build_details_view, build_results_view
-from taxes.result import FundDistributionSummary, StockSalesSummary
+from taxes.result import FundDistributionSummary, Result, StockSalesSummary
 from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
 from tests.fakes import FakeFXRateFetcher, render_fake_pdf
@@ -28,7 +28,7 @@ def test_pdf_failure_propagates_to_export_caller(error: Exception) -> None:
 
     # Act
     with pytest.raises(type(error)) as caught:
-        build_elster_report(sample_result(), pdf_renderer=failing_renderer)
+        render_pdf("# Report", pdf_renderer=failing_renderer)
 
     # Assert
     assert caught.value is error
@@ -59,7 +59,7 @@ def test_zeile_19_matches_results_view(
         stock_sales=_stock_sales(gains, losses),
     )
 
-    content, _ = build_elster_report(result, round_amount=round_amount, pdf_renderer=render_fake_pdf)
+    content = generate_markdown(result, round_amount=round_amount)
     view = build_results_view(result, round_amount=round_amount)
 
     assert build_details_view(result)[-1].total == f"Summe: {gains + losses:.2f} EUR"
@@ -89,7 +89,7 @@ def test_half_euro_rounds_identically_for_equivalent_csv_totals(tmp_path: Path, 
 
     result = calculate_taxes(TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"EUR": 1.0})))
     view = build_results_view(result, round_amount=True)
-    content, _ = build_elster_report(result, round_amount=True, pdf_renderer=render_fake_pdf)
+    content = generate_markdown(result, round_amount=True)
 
     assert result.foreign_capital_income == Decimal("0.50")
     assert Metric("Zeile 19 - Ausländische Kapitalerträge", "0 EUR") in view.kap
@@ -124,7 +124,7 @@ def test_fx_income_rounds_equally_for_single_and_split_bookings(
         result = calculate_taxes(config)
         view = build_results_view(result, round_amount=round_amount)
         details = build_details_view(result, round_amount=round_amount)
-        content, _ = build_elster_report(result, round_amount=round_amount, pdf_renderer=render_fake_pdf)
+        content = generate_markdown(result, round_amount=round_amount)
 
         assert result.foreign_capital_income == Decimal(exact_total)
         assert Metric("Zeile 19 - Ausländische Kapitalerträge", expected) in view.kap
@@ -165,7 +165,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(year: int)
             domestic_solidarity_surcharge=Decimal("0.55"),
         ),
     )
-    content, _ = build_elster_report(result, round_amount=True, pdf_renderer=render_fake_pdf)
+    content = generate_markdown(result, round_amount=True)
 
     # Verify real UTF-8 characters are present
     assert "—" in content
@@ -219,9 +219,13 @@ def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:
         barrier.wait(timeout=10)
         return render_fake_pdf(html)
 
+    def export(result: Result, round_amount: bool = False) -> tuple[str, bytes]:
+        content = generate_markdown(result, round_amount=round_amount)
+        return content, render_pdf(content, pdf_renderer=overlapping_renderer)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first_export = pool.submit(build_elster_report, first, round_amount=True, pdf_renderer=overlapping_renderer)
-        second_export = pool.submit(build_elster_report, second, pdf_renderer=overlapping_renderer)
+        first_export = pool.submit(export, first, round_amount=True)
+        second_export = pool.submit(export, second)
         first_downloads = first_export.result(timeout=20)
         second_downloads = second_export.result(timeout=20)
 

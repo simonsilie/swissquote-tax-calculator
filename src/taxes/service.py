@@ -5,12 +5,12 @@ import polars as pl
 from loguru import logger
 
 from taxes import columns
-from taxes.currency_conversion import add_gross_income, sum_eur_amounts
+from taxes.currency_conversion import add_gross_income, convert_to_eur, sum_eur_amounts
 from taxes.dividends import evaluate_dividends
 from taxes.fx_rates import DailyFXRateFetcher, FXRateFetcher
 from taxes.result import InterestSummary, Result
-from taxes.stock_sales import convert_transactions_and_evaluate_sales
-from taxes.transactions import detect_tax_year, load_csv
+from taxes.stock_sales import prepare_stock_sales, summarize_stock_sales
+from taxes.transactions import PURCHASE_TYPES, SALE_TYPES, TRANSACTION_ROW, detect_tax_year, load_csv
 from taxes.tax_rules import SecurityTaxRules, load_security_tax_rules
 from taxes.withholding_tax import classify_embedded_withholding_taxes, has_embedded_domestic_tax
 
@@ -52,7 +52,15 @@ def evaluate_transactions(
         transactions = transactions.with_columns(
             pl.col(columns.ISIN).cast(pl.String).str.strip_chars().str.to_uppercase()
         )
-    tax_year_transactions, stock_sales = convert_transactions_and_evaluate_sales(transactions, tax_year, rules, fetcher)
+    transactions = transactions.with_row_index(TRANSACTION_ROW)
+    trade = pl.col(columns.TRANSACTION_TYPE).is_in(PURCHASE_TYPES + SALE_TYPES)
+    sales, purchase_rows = prepare_stock_sales(transactions.filter(trade), tax_year, rules)
+    in_tax_year = pl.col(columns.DATE).dt.year() == tax_year
+    required = transactions.filter(in_tax_year | pl.col(TRANSACTION_ROW).is_in(list(purchase_rows)))
+    converted = convert_to_eur(required, fetcher)
+    stock_sales = summarize_stock_sales(converted.filter(trade), sales, tax_year)
+
+    tax_year_transactions = converted.filter(in_tax_year).drop(TRANSACTION_ROW)
     dividends, standalone_transactions, standalone_tax_summary = evaluate_dividends(
         _of_types(tax_year_transactions, DIVIDEND_TYPES),
         _of_types(tax_year_transactions, WITHHOLDING_TAX_TYPES),
