@@ -15,9 +15,8 @@ _BOOKING_COLUMNS = {
 }
 
 
-def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher, *, required: pl.Expr | None = None) -> pl.DataFrame:
-    rate_source = dataframe.filter(required) if required is not None else dataframe
-    unique_pairs = rate_source.select(pl.col(columns.DATE).dt.date(), columns.CURRENCY).unique()
+def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher) -> pl.DataFrame:
+    unique_pairs = dataframe.select(pl.col(columns.DATE).dt.date(), columns.CURRENCY).unique()
     rate_rows = []
     for day, currency in unique_pairs.iter_rows():
         try:
@@ -28,7 +27,10 @@ def convert_to_eur(dataframe: pl.DataFrame, fetcher: FXRateFetcher, *, required:
     rates = pl.DataFrame(
         rate_rows, schema={"_fx_date": pl.Date, columns.CURRENCY: pl.String, FX_RATE: AMOUNT_DTYPE}, orient="row"
     )
-    dataframe = dataframe.with_columns(pl.col(columns.DATE).dt.date().alias("_fx_date"))
+    dataframe = dataframe.with_columns(
+        pl.col(columns.DATE).dt.date().alias("_fx_date"),
+        *(pl.col(column).cast(AMOUNT_DTYPE) for column in _BOOKING_COLUMNS.values() if column in dataframe),
+    )
     return (
         dataframe.join(rates, on=["_fx_date", columns.CURRENCY], how="left", maintain_order="left")
         .with_columns(

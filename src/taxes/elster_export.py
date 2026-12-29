@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from taxes.result import Result
 
 
-def _generate_markdown(result: Result, round_amount: bool) -> str:
+def generate_markdown(result: Result, *, round_amount: bool = False) -> str:
     tax_year = result.tax_year
     dividends = result.dividends
     stock_gains = result.stock_sales.gains
@@ -156,9 +156,6 @@ def _md_to_html(markdown_text: str) -> str:
 </html>"""
 
 
-def build_elster_report(
-    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str], bytes] | None = None
-) -> tuple[str, bytes]:
-    content = _generate_markdown(result, round_amount)
+def render_pdf(markdown_text: str, *, pdf_renderer: Callable[[str], bytes] | None = None) -> bytes:
     renderer = pdf_renderer if pdf_renderer is not None else _render_pdf
-    return content, renderer(_md_to_html(content))
+    return renderer(_md_to_html(markdown_text))

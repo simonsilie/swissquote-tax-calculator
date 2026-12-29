@@ -49,4 +49,7 @@ if __name__ == "__main__":
     from taxes.cli import main
     from tests.fakes import render_fake_pdf
 
-    main(pdf_renderer=render_fake_pdf)
+    def failing_renderer(html: str) -> bytes:
+        raise OSError("PDF renderer unavailable")
+
+    main(pdf_renderer=failing_renderer if os.environ.get("SWISSQUOTE_TAX_TEST_PDF_FAILURE") else render_fake_pdf)

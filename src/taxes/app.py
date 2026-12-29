@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import streamlit as st
 
-from taxes.elster_export import build_elster_report
+from taxes.elster_export import generate_markdown, render_pdf
 from taxes.presenter import (
     DetailSection,
     Metric,
@@ -57,7 +57,7 @@ def _display_details(details: tuple[DetailSection, ...]) -> None:
 
 
 def _show_downloads(result: Result, *, round_amount: bool) -> None:
-    markdown_data, pdf_data = build_elster_report(result, round_amount=round_amount)
+    markdown_data = generate_markdown(result, round_amount=round_amount)
     st.download_button(
         label="ELSTER Summary (Markdown) herunterladen",
         data=markdown_data,
@@ -66,7 +66,7 @@ def _show_downloads(result: Result, *, round_amount: bool) -> None:
     )
     st.download_button(
         label="ELSTER Summary (PDF) herunterladen",
-        data=pdf_data,
+        data=render_pdf(markdown_data),
         file_name="tax_summary_elster.pdf",
         mime="application/pdf",
     )

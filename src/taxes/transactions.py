@@ -5,6 +5,7 @@ import polars as pl
 from taxes import columns
 from taxes.money import AMOUNT_DTYPE
 
+TRANSACTION_ROW = "_transaction_row"
 PURCHASE_TYPES: list[str] = ["Kauf"]
 SALE_TYPES: list[str] = ["Verkauf"]
 

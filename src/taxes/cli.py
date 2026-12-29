@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 from loguru import logger
 
-from taxes.elster_export import build_elster_report
+from taxes.elster_export import generate_markdown, render_pdf
 from taxes.presenter import build_details_view, build_results_view
 from taxes.reporting import export_details
 from taxes.result import Result
@@ -84,14 +84,14 @@ def main(*, pdf_renderer: Callable[[str], bytes] | None = None) -> None:
     if not args.no_details:
         _print_cli_details(result, round_amount=args.round)
 
-    markdown, pdf = build_elster_report(result, round_amount=args.round, pdf_renderer=pdf_renderer)
+    markdown = generate_markdown(result, round_amount=args.round)
     output = args.output or Path()
     output.mkdir(parents=True, exist_ok=True)
     md_path = output / "tax_summary_elster.md"
     md_path.write_text(markdown, encoding="utf-8")
-    pdf_path = md_path.with_suffix(".pdf")
-    pdf_path.write_bytes(pdf)
     logger.info(f"ELSTER mapping exported to {md_path}")
+    pdf_path = md_path.with_suffix(".pdf")
+    pdf_path.write_bytes(render_pdf(markdown, pdf_renderer=pdf_renderer))
     logger.info(f"ELSTER mapping PDF exported to {pdf_path}")
     if args.output:
         details_path = args.output / "details.csv"
