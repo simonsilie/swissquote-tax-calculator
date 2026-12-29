@@ -40,9 +40,9 @@ max_creditable_rate = 0.15
 
     rules = load_security_tax_rules(rules_file)
 
-    assert rules["DE0007164600"].tax_treatment == "domestic"
-    assert rules["CH0012032048"].source_country == "CH"
-    assert rules["CH0012032048"].max_creditable_rate == 0.15
+    assert rules.isin_rules["DE0007164600"].tax_treatment == "domestic"
+    assert rules.isin_rules["CH0012032048"].source_country == "CH"
+    assert rules.isin_rules["CH0012032048"].max_creditable_rate == 0.15
 
 
 def test_integration_load_security_tax_rules_rejects_domestic_credit(tmp_path: Path) -> None:
@@ -83,8 +83,8 @@ max_creditable_rate = 0.10
 
     rules = load_security_tax_rules(rules_file)
 
-    assert rules.get("CH0000000000") == SecurityTaxRule("CH", "foreign", 0.15)
-    assert rules.get("CH0012032048") == SecurityTaxRule("US", "foreign", 0.10)
+    assert rules.resolve("CH0000000000") == SecurityTaxRule("CH", "foreign", 0.15)
+    assert rules.resolve("CH0012032048") == SecurityTaxRule("US", "foreign", 0.10)
 
 
 def test_integration_load_security_tax_rules_rejects_invalid_country_prefix(tmp_path: Path) -> None:
@@ -110,8 +110,8 @@ def test_default_rule_resolution() -> None:
     rules = SecurityTaxRules()
 
     # Act
-    de_rule = rules.get("DE0007164600")
-    us_rule = rules.get("US0378331005")
+    de_rule = rules.resolve("DE0007164600")
+    us_rule = rules.resolve("US0378331005")
 
     # Assert
     assert de_rule is not None
@@ -252,8 +252,8 @@ max_creditable_rate = 0.0
 
     rules = load_security_tax_rules(rules_file)
 
-    assert rules["IE00B3RBWM25"].instrument == "fund"
-    assert rules["DE0007164600"].instrument == "share"
+    assert rules.isin_rules["IE00B3RBWM25"].instrument == "fund"
+    assert rules.isin_rules["DE0007164600"].instrument == "share"
 
 
 def test_integration_load_security_tax_rules_rejects_unknown_instrument(tmp_path: Path) -> None:
@@ -303,7 +303,20 @@ def test_rule_lookup_finds_a_matching_isin_after_100_unmatched_isins() -> None:
     isins = pl.Series([f"US{i:010d}" for i in range(100)] + [matched])
     rules = SecurityTaxRules({matched: SecurityTaxRule("IE", "foreign", 0.15, "fund", "mixed")})
 
-    resolved = rules.get_rules_for_isins(isins)
+    tagged = tag_dividend_forms(pl.DataFrame({"ISIN": isins}), rules)
 
-    assert resolved.head(100)["tax_treatment"].null_count() == 100
-    assert resolved.row(-1) == (matched, "IE", "foreign", 0.15, "fund", "mixed")
+    assert tagged.head(100)["Formular"].to_list() == [FOREIGN_SHARE_FORM] * 100
+    assert tagged.row(-1) == (matched, FUND_FORM, "mixed")
+
+
+def test_domestic_fallback_labels_dividend_but_leaves_embedded_costs_unclassified() -> None:
+    frame = pl.DataFrame({"ISIN": ["DE0007164600"], "Nettobetrag_EUR": [90], "Quellensteuer_EUR": [-10]})
+    rules = SecurityTaxRules()
+
+    classified, summary = classify_embedded_withholding_taxes(frame, rules)
+    tagged = tag_dividend_forms(classified, rules)
+
+    assert tagged["Formular"].item() == DOMESTIC_SHARE_FORM
+    assert tagged["Steuerbehandlung"].item() == "unclassified"
+    assert summary.unclassified == 10
+    assert summary.domestic == 0

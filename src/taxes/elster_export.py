@@ -1,10 +1,7 @@
 from collections.abc import Callable
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import markdown
-from loguru import logger
 
 from taxes.elster_forms import KAP_LINES, kap_inv_rows, kap_rows
 from taxes.money import Amount
@@ -14,7 +11,7 @@ if TYPE_CHECKING:
     from taxes.result import Result
 
 
-def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> Path:
+def _generate_markdown(result: Result, round_amount: bool) -> str:
     tax_year = result.tax_year
     dividends = result.dividends
     stock_gains = result.stock_sales.gains
@@ -119,27 +116,16 @@ def _generate_markdown(output_dir: Path, result: Result, round_amount: bool) -> 
         lines.append("Keine Schweizer Verrechnungssteuer über die 15%-DBA-Grenze hinaus angefallen.")
         lines.append("")
 
-    md_path = output_dir / "tax_summary_elster.md"
-    md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text("\n".join(lines), encoding="utf-8")
-    logger.info(f"ELSTER mapping exported to {md_path}")
-    return md_path
+    return "\n".join(lines)
 
 
-def _render_pdf(html_content: str, pdf_path: Path) -> None:
-    """Native PDF rendering boundary, loaded only when a PDF is requested."""
+def _render_pdf(html_content: str) -> bytes:
     import weasyprint
 
-    weasyprint.HTML(string=html_content).write_pdf(pdf_path)
-
-
-def _generate_pdf(md_path: Path, pdf_renderer: Callable[[str, Path], None] | None = None) -> Path:
-    html_content = _md_to_html(md_path.read_text(encoding="utf-8"))
-    pdf_path = md_path.with_suffix(".pdf")
-    renderer = pdf_renderer if pdf_renderer is not None else _render_pdf
-    renderer(html_content, pdf_path)
-    logger.info(f"ELSTER mapping PDF exported to {pdf_path}")
-    return pdf_path
+    pdf = weasyprint.HTML(string=html_content).write_pdf()
+    if pdf is None:
+        raise RuntimeError("WeasyPrint hat keine PDF-Daten geliefert.")
+    return pdf
 
 
 def _md_to_html(markdown_text: str) -> str:
@@ -170,28 +156,9 @@ def _md_to_html(markdown_text: str) -> str:
 </html>"""
 
 
-def export_elster_mapping(
-    output_dir: Path,
-    result: Result,
-    *,
-    round_amount: bool = False,
-    pdf_renderer: Callable[[str, Path], None] | None = None,
-) -> Path:
-    """Generate an ELSTER form mapping guide as Markdown and PDF.
-
-    The output file ``tax_summary_elster.md`` lists amounts with form lines for verified tax years.
-    ``pdf_renderer`` can replace the native renderer without changing Markdown generation.
-    """
-    md_path = _generate_markdown(output_dir, result, round_amount)
-
-    _generate_pdf(md_path, pdf_renderer)
-
-    return md_path
-
-
-def summary_downloads(
-    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str, Path], None] | None = None
-) -> tuple[bytes, bytes]:
-    with TemporaryDirectory() as directory:
-        md_path = export_elster_mapping(Path(directory), result, round_amount=round_amount, pdf_renderer=pdf_renderer)
-        return md_path.read_bytes(), md_path.with_suffix(".pdf").read_bytes()
+def build_elster_report(
+    result: Result, *, round_amount: bool = False, pdf_renderer: Callable[[str], bytes] | None = None
+) -> tuple[str, bytes]:
+    content = _generate_markdown(result, round_amount)
+    renderer = pdf_renderer if pdf_renderer is not None else _render_pdf
+    return content, renderer(_md_to_html(content))

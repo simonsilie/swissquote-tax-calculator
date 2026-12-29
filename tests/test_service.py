@@ -160,7 +160,7 @@ def test_fifo_uses_prior_year_trades_and_skips_later_sales(later_sale_is_fund: b
     )
     rules = SecurityTaxRules()
     if later_sale_is_fund:
-        rules["IE00B3RBWM25"] = SecurityTaxRule("IE", "foreign", 0.0, "fund")
+        rules.isin_rules["IE00B3RBWM25"] = SecurityTaxRule("IE", "foreign", 0.0, "fund")
 
     fetcher = DailyFXRateFetcher(cache=MemoryFXRateCache(), fetch_json=FakeJsonAPI(), offline=True)
 

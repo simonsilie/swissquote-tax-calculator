@@ -47,6 +47,6 @@ def run_cli(
 
 if __name__ == "__main__":
     from taxes.cli import main
-    from tests.fakes import write_fake_pdf
+    from tests.fakes import render_fake_pdf
 
-    main(pdf_renderer=write_fake_pdf)
+    main(pdf_renderer=render_fake_pdf)

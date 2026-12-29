@@ -71,11 +71,11 @@ def test_details_view_slices_columns_and_formats_totals() -> None:
     rounded_view = build_details_view(result, round_amount=True)
 
     # Assert
-    assert [tab.title for tab in view.tabs] == ["Dividenden", "Zinsen", "Quellensteuer-Buchungen", "Aktienverkäufe"]
-    dividends, interest, standalone, sales = view.tabs
+    assert [tab.title for tab in view] == ["Dividenden", "Zinsen", "Quellensteuer-Buchungen", "Aktienverkäufe"]
+    dividends, interest, standalone, sales = view
 
     assert dividends.total == "Summe: 50.00 EUR"
-    assert rounded_view.tabs[0].total == "Summe: 50 EUR"
+    assert rounded_view[0].total == "Summe: 50 EUR"
     assert "Formular" in dividends.transactions.columns
     assert "Transaktionen" not in dividends.transactions.columns
     assert list(dividends.transactions.columns) == [

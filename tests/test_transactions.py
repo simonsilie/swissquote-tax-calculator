@@ -38,3 +38,19 @@ def test_integration_csv_trims_transaction_type(tmp_path: Path) -> None:
     dataframe = load_csv(path)
 
     assert dataframe["Transaktionen"].item() == "Dividende"
+
+
+def test_csv_rejects_extra_fields() -> None:
+    content = "Datum;Transaktionen;Währung;Nettobetrag\n01-01-2025 09:00:00;Dividende;EUR;100;extra\n".encode("latin1")
+
+    with pytest.raises(ValueError, match="CSV.*zu viele Felder") as error:
+        load_csv(content)
+
+    assert isinstance(error.value.__cause__, pl.exceptions.ComputeError)
+
+
+def test_empty_csv_preserves_parse_error() -> None:
+    with pytest.raises(ValueError, match="Fehler beim Einlesen der CSV") as error:
+        load_csv(b"")
+
+    assert isinstance(error.value.__cause__, pl.exceptions.NoDataError)

@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import polars as pl
-from loguru import logger
 
 from taxes import columns
 from taxes.money import AMOUNT_DTYPE
@@ -32,18 +31,21 @@ def _format_numbered_rows(entries: list[tuple[int, object]], total: int) -> str:
     return "\n".join(lines)
 
 
-def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
+def load_csv(source: Path | bytes, tax_year: int | None = None) -> pl.DataFrame:
     try:
         dataframe = pl.read_csv(
-            path,
+            source,
             encoding="latin1",
             separator=";",
             infer_schema=False,
         )
     except FileNotFoundError as error:
-        raise ValueError(f"Fehler: Datei '{path}' nicht gefunden") from error
-    except (ValueError, OSError) as error:
-        logger.error(f"Failed to read CSV '{path}': {error}")
+        raise ValueError(f"Fehler: Datei '{source}' nicht gefunden") from error
+    except (ValueError, OSError, pl.exceptions.PolarsError) as error:
+        if "found more fields than defined" in str(error):
+            raise ValueError(
+                "Fehler beim Einlesen der CSV: Eine Zeile enthält zu viele Felder für die Kopfzeile."
+            ) from error
         raise ValueError(f"Fehler beim Einlesen der CSV: {error}") from error
 
     if columns.DATE not in dataframe.columns:
@@ -56,18 +58,13 @@ def load_csv(path: Path, tax_year: int | None = None) -> pl.DataFrame:
 
     dataframe = _validate_and_parse_dates(dataframe, columns.DATE)
     if tax_year is not None:
-        detect_tax_year(dataframe, tax_year)
         dataframe = dataframe.with_row_index(_CSV_ROW, offset=_ROW_NUMBER_OFFSET).filter(
             pl.col(columns.DATE).dt.year() <= tax_year
         )
     dataframe = _parse_numeric_column(dataframe, columns.NET_AMOUNT, AMOUNT_DTYPE)
     dataframe = _parse_numeric_column(dataframe, columns.WITHHOLDING_TAX, AMOUNT_DTYPE)
     dataframe = _parse_numeric_column(dataframe, columns.QUANTITY, pl.Float64())
-    dataframe = dataframe.with_columns(
-        pl.col(column).str.strip_chars()
-        for column in (columns.TRANSACTION_TYPE, columns.ISIN)
-        if column in dataframe.columns
-    )
+    dataframe = dataframe.with_columns(pl.col(columns.TRANSACTION_TYPE).str.strip_chars())
     validate_data(dataframe, columns.NET_AMOUNT, columns.CURRENCY, columns.TRANSACTION_TYPE)
 
     return dataframe.drop(_CSV_ROW) if tax_year is not None else dataframe
@@ -136,15 +133,14 @@ def _parse_numeric_column(dataframe: pl.DataFrame, column: str, dtype: pl.DataTy
 def detect_tax_year(dataframe: pl.DataFrame, requested_year: int | None = None) -> int:
     """Detect the tax year, or select one explicitly for a historical CSV."""
     years = dataframe[columns.DATE].dt.year().drop_nulls().unique()
-    if len(years) == 0:
-        raise ValueError("Fehler: Keine gültigen Daten in Datumsspalte")
-    years_list = sorted(years.to_list())
     if requested_year is not None:
-        if requested_year not in years_list:
+        if requested_year not in years:
             raise ValueError(f"Fehler: Steuerjahr {requested_year} ist nicht in der CSV enthalten")
         return requested_year
+    if len(years) == 0:
+        raise ValueError("Fehler: Keine gültigen Daten in Datumsspalte")
     if len(years) > 1:
-        years_str = ", ".join(map(str, years_list))
+        years_str = ", ".join(map(str, sorted(years.to_list())))
         raise ValueError(
             f"Fehler: Transaktionen aus mehreren Jahren gefunden: {years_str}. "
             "Bitte --tax-year für das auszuwertende Jahr angeben."
@@ -168,7 +164,7 @@ def validate_data(dataframe: pl.DataFrame, amount_col: str, currency_col: str, t
             issues.append(f"Fehlende Werte in '{column}' (z.B. Zeile(n): {numbers})")
 
     if type_col in dataframe.columns:
-        trades = dataframe.get_column(type_col).str.strip_chars().is_in(PURCHASE_TYPES + SALE_TYPES)
+        trades = dataframe.get_column(type_col).is_in(PURCHASE_TYPES + SALE_TYPES)
         if columns.ISIN in dataframe.columns:
             isins = dataframe.get_column(columns.ISIN).str.strip_chars()
             trades &= isins.fill_null("") == ""

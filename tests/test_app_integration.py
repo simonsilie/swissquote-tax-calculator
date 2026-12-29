@@ -6,11 +6,9 @@ import sys
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from taxes import app, elster_export, fx_rates
-from taxes.result import Result
-from taxes.service import TaxConfig
+from taxes import elster_export, fx_rates
 from tests.cli_test_helpers import run_cli
-from tests.fakes import write_fake_pdf
+from tests.fakes import render_fake_pdf
 
 
 CSV_CONTENT = "Datum;Transaktionen;Nettobetrag;Währung\n31-12-2025 15:57:09;Zinsen auf Einlagen;12.34;EUR\n".encode(
@@ -21,7 +19,7 @@ CSV_CONTENT = "Datum;Transaktionen;Nettobetrag;Währung\n31-12-2025 15:57:09;Zin
 @pytest.fixture
 def calculator_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     monkeypatch.setattr(fx_rates, "CACHE_FILE", tmp_path / "fx_rates.json")
-    monkeypatch.setattr(elster_export, "_render_pdf", write_fake_pdf)
+    monkeypatch.setattr(elster_export, "_render_pdf", render_fake_pdf)
     test_app = AppTest.from_string("from taxes.app import main\nmain()", default_timeout=15).run()
     test_app.file_uploader[0].upload("transactions.csv", CSV_CONTENT, "text/csv").run()
     return test_app
@@ -54,30 +52,15 @@ def test_app_hides_results_and_downloads_when_calculation_inputs_change(
     assert not calculator_app.download_button
 
 
-def test_app_removes_temporary_csv_and_clears_results_after_failure(
-    calculator_app: AppTest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calculate = app.calculate_taxes
-    uploaded_paths: list[Path] = []
-
-    def calculate_then_fail(config: TaxConfig) -> Result:
-        csv_path = config.csv_file
-        assert csv_path.read_bytes() == CSV_CONTENT
-        uploaded_paths.append(csv_path)
-        if len(uploaded_paths) == 2:
-            raise ValueError("Testfehler bei der Neuberechnung")
-        return calculate(config)
-
-    monkeypatch.setattr(app, "calculate_taxes", calculate_then_fail)
+def test_app_clears_results_after_failure(calculator_app: AppTest, tmp_path: Path) -> None:
     calculator_app.button[0].click().run()
     assert calculator_app.success
-    assert not uploaded_paths[0].parent.exists()
+    (tmp_path / "withholding-tax-rules.toml").write_text("[invalid")
 
     calculator_app.button[0].click().run()
 
     assert not calculator_app.exception
-    assert calculator_app.error[0].value == "Testfehler bei der Neuberechnung"
-    assert not uploaded_paths[1].parent.exists()
+    assert "Ungültige TOML-Regeldatei" in calculator_app.error[0].value
     assert not calculator_app.success
     assert not calculator_app.download_button
 

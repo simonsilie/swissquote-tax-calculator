@@ -78,15 +78,9 @@ def tag_dividend_forms(
     country comes from a matching rule, otherwise from the two-letter ISIN prefix.
     Fund rows also receive a ``Fundart`` label for Teilfreistellung grouping.
     """
-    if dataframe.is_empty():
-        return dataframe.with_columns(
-            pl.Series(columns.FORM, [], dtype=pl.String),
-            pl.Series(columns.FUND_TYPE, [], dtype=pl.String),
-        )
-
     rules_only = _rules_for_transactions(dataframe, rules)
     instrument = pl.col("instrument").fill_null("share")
-    return dataframe.with_columns(rules_only).with_columns(
+    labels = rules_only.select(
         pl.when(instrument == "fund")
         .then(pl.lit(FUND_FORM))
         .otherwise(
@@ -100,16 +94,23 @@ def tag_dividend_forms(
         .otherwise(pl.lit(None, dtype=pl.String))
         .alias(columns.FUND_TYPE),
     )
+    return dataframe.with_columns(labels)
 
 
 def _rules_for_transactions(
     dataframe: pl.DataFrame, rules: SecurityTaxRules, *, allow_domestic_fallback: bool = True
 ) -> pl.DataFrame:
-    isins = (
-        dataframe[columns.ISIN] if columns.ISIN in dataframe else pl.Series([None] * dataframe.height, dtype=pl.String)
-    )
-    return rules.get_rules_for_isins(isins, columns.ISIN, allow_domestic_fallback=allow_domestic_fallback).drop(
-        columns.ISIN
+    isins = dataframe[columns.ISIN] if columns.ISIN in dataframe else [None] * dataframe.height
+    resolved = [rules.resolve(isin, allow_domestic_fallback=allow_domestic_fallback) for isin in isins]
+    return pl.from_dicts(
+        [vars(rule) if rule else {} for rule in resolved],
+        schema={
+            "source_country": pl.String,
+            "tax_treatment": pl.String,
+            "max_creditable_rate": pl.Float64,
+            "instrument": pl.String,
+            "fund_type": pl.String,
+        },
     )
 
 

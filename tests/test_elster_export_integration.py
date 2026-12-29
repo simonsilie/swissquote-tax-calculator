@@ -6,12 +6,12 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from taxes.elster_export import export_elster_mapping, summary_downloads
+from taxes.elster_export import build_elster_report
 from taxes.presenter import Metric, build_details_view, build_results_view
 from taxes.result import FundDistributionSummary, StockSalesSummary
 from taxes.service import TaxConfig, calculate_taxes
 from taxes.withholding_tax import WithholdingTaxSummary
-from tests.fakes import FakeFXRateFetcher, write_fake_pdf
+from tests.fakes import FakeFXRateFetcher, render_fake_pdf
 from tests.result_helpers import sample_result
 
 
@@ -21,14 +21,14 @@ def _stock_sales(gains: int, losses: int) -> StockSalesSummary:
 
 
 @pytest.mark.parametrize("error", [RuntimeError("renderer failed"), OSError("disk full")])
-def test_pdf_failure_propagates_to_export_caller(tmp_path: Path, error: Exception) -> None:
+def test_pdf_failure_propagates_to_export_caller(error: Exception) -> None:
     # Arrange
-    def failing_renderer(html_content: str, pdf_path: Path) -> None:
+    def failing_renderer(html_content: str) -> bytes:
         raise error
 
     # Act
     with pytest.raises(type(error)) as caught:
-        export_elster_mapping(tmp_path, sample_result(), pdf_renderer=failing_renderer)
+        build_elster_report(sample_result(), pdf_renderer=failing_renderer)
 
     # Assert
     assert caught.value is error
@@ -42,7 +42,6 @@ def test_pdf_failure_propagates_to_export_caller(tmp_path: Path, error: Exceptio
     ],
 )
 def test_zeile_19_matches_results_view(
-    tmp_path: Path,
     dividends: int,
     interest: int,
     gains: int,
@@ -60,11 +59,10 @@ def test_zeile_19_matches_results_view(
         stock_sales=_stock_sales(gains, losses),
     )
 
-    content = export_elster_mapping(tmp_path, result, round_amount=round_amount, pdf_renderer=write_fake_pdf).read_text(
-        encoding="utf-8"
-    )
+    content, _ = build_elster_report(result, round_amount=round_amount, pdf_renderer=render_fake_pdf)
     view = build_results_view(result, round_amount=round_amount)
 
+    assert build_details_view(result)[-1].total == f"Summe: {gains + losses:.2f} EUR"
     assert Metric("Realisierte Gewinne/Verluste aus Aktienverkäufen", f"{gains + losses:.2f} EUR") in view.breakdown
     assert Metric("Zeile 19 - Ausländische Kapitalerträge", f"{expected_total} EUR") in view.kap
     assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected_total} EUR |" in content
@@ -91,9 +89,7 @@ def test_half_euro_rounds_identically_for_equivalent_csv_totals(tmp_path: Path, 
 
     result = calculate_taxes(TaxConfig(csv_file=csv_file, fx_fetcher=FakeFXRateFetcher({"EUR": 1.0})))
     view = build_results_view(result, round_amount=True)
-    content = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf).read_text(
-        encoding="utf-8"
-    )
+    content, _ = build_elster_report(result, round_amount=True, pdf_renderer=render_fake_pdf)
 
     assert result.foreign_capital_income == Decimal("0.50")
     assert Metric("Zeile 19 - Ausländische Kapitalerträge", "0 EUR") in view.kap
@@ -128,18 +124,16 @@ def test_fx_income_rounds_equally_for_single_and_split_bookings(
         result = calculate_taxes(config)
         view = build_results_view(result, round_amount=round_amount)
         details = build_details_view(result, round_amount=round_amount)
-        content = export_elster_mapping(
-            tmp_path, result, round_amount=round_amount, pdf_renderer=write_fake_pdf
-        ).read_text(encoding="utf-8")
+        content, _ = build_elster_report(result, round_amount=round_amount, pdf_renderer=render_fake_pdf)
 
         assert result.foreign_capital_income == Decimal(exact_total)
         assert Metric("Zeile 19 - Ausländische Kapitalerträge", expected) in view.kap
-        assert details.tabs[0].total == f"Summe: {expected}"
+        assert details[0].total == f"Summe: {expected}"
         assert f"| Anlage KAP | 19 | Ausländische Kapitalerträge | {expected} |" in content
 
 
 @pytest.mark.parametrize("year", [2025, 2026, 2024])
-def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: Path, year: int) -> None:
+def test_report_uses_verified_form_lines_and_gross_fund_distributions(year: int) -> None:
     result = sample_result()
     result = replace(
         result,
@@ -171,9 +165,7 @@ def test_report_uses_verified_form_lines_and_gross_fund_distributions(tmp_path: 
             domestic_solidarity_surcharge=Decimal("0.55"),
         ),
     )
-    md_path = export_elster_mapping(tmp_path, result, round_amount=True, pdf_renderer=write_fake_pdf)
-
-    content = md_path.read_text(encoding="utf-8")
+    content, _ = build_elster_report(result, round_amount=True, pdf_renderer=render_fake_pdf)
 
     # Verify real UTF-8 characters are present
     assert "—" in content
@@ -223,14 +215,13 @@ def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:
     second = replace(sample_result(swiss=True), tax_year=2026)
     barrier = Barrier(2)
 
-    def overlapping_renderer(html: str, path: Path) -> None:
+    def overlapping_renderer(html: str) -> bytes:
         barrier.wait(timeout=10)
-        write_fake_pdf(html, path)
-        barrier.wait(timeout=10)
+        return render_fake_pdf(html)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first_export = pool.submit(summary_downloads, first, round_amount=True, pdf_renderer=overlapping_renderer)
-        second_export = pool.submit(summary_downloads, second, pdf_renderer=overlapping_renderer)
+        first_export = pool.submit(build_elster_report, first, round_amount=True, pdf_renderer=overlapping_renderer)
+        second_export = pool.submit(build_elster_report, second, pdf_renderer=overlapping_renderer)
         first_downloads = first_export.result(timeout=20)
         second_downloads = second_export.result(timeout=20)
 
@@ -238,7 +229,7 @@ def test_overlapping_downloads_keep_markdown_and_pdf_together() -> None:
         (first_downloads, b"2025", b"8 EUR", b"2026", b"15.00 EUR"),
         (second_downloads, b"2026", b"15.00 EUR", b"2025", b"8 EUR"),
     ):
-        for document in downloads:
+        for document in (downloads[0].encode(), downloads[1]):
             assert b"Steuerjahr " + own_year in document
             assert b"Steuerjahr " + other_year not in document
             assert own_amount in document
